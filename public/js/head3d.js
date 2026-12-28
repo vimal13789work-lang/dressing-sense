@@ -115,15 +115,15 @@ export class OfflineHead3D {
       const fw = Math.max(80, (a.faceWidth ?? 0.34) * iw);
       const fh = Math.max(90, fyBot - fyTop);
 
-      // Crop tight inside real face+crown region so bright background wall never leaks into UV atlas!
-      const cropX = Math.max(0, fx - fw * 0.50);
-      const cropY = Math.max(0, fyTop - fh * 0.20);
-      const cropW = Math.min(iw - cropX, fw * 1.00);
-      const cropH = Math.min(ih - cropY, fh * 1.32);
+      // Crop balanced full-head region so eyes/nose/mouth keep natural real proportions!
+      const cropX = Math.max(0, fx - fw * 0.60);
+      const cropY = Math.max(0, fyTop - fh * 0.28);
+      const cropW = Math.min(iw - cropX, fw * 1.20);
+      const cropH = Math.min(ih - cropY, fh * 1.46);
 
       // Build feathered patch for smooth multi-view blending
-      const patchW = ordered.length === 1 ? Math.round(aw * 0.88) : Math.round(aw * 0.58);
-      const patchH = Math.round(ah * 0.94);
+      const patchW = ordered.length === 1 ? Math.round(aw * 0.92) : Math.round(aw * 0.62);
+      const patchH = Math.round(ah * 0.96);
       const patch = document.createElement('canvas');
       patch.width = patchW;
       patch.height = patchH;
@@ -187,20 +187,17 @@ export class OfflineHead3D {
     if (v < -0.25) taperX = 1.0 - (1.0 - fhRatio) * Math.min(1, (-0.25 - v) / 0.75) * 0.45;
     if (v > 0.25) taperX = 1.0 - (1.0 - jawRatio) * Math.min(1, (v - 0.25) / 0.75) * 0.72;
 
-    const theta = u * (Math.PI * 0.44);
-    const phi = v * (Math.PI * 0.42);
+    const theta = u * (Math.PI * 0.36);
+    const phi = v * (Math.PI * 0.38);
 
     const cosPhi = Math.cos(phi);
-    const x = Math.sin(theta) * cosPhi * taperX * 1.05;
-    const y = Math.sin(phi) * aspectY;
-    let z = Math.cos(theta) * cosPhi * 0.48;
+    const x = Math.sin(theta) * cosPhi * taperX * 1.18;
+    const y = Math.sin(phi) * aspectY * 1.08;
+    let z = Math.cos(theta) * cosPhi * 0.30;
 
-    // Gentle natural nose bridge relief (avoids pinched cheek/nose bulge!)
-    const noseDist = Math.hypot(u / 0.16, (v - 0.08) / 0.24);
-    if (noseDist < 1.0) z += (1.0 - noseDist * noseDist) * 0.08;
-
-    const chinDist = Math.hypot(u / 0.30, (v - 0.72) / 0.22);
-    if (chinDist < 1.0) z += (1.0 - chinDist * chinDist) * 0.03;
+    // Very subtle nose bridge relief (keeps features crisp & natural without fisheye warp!)
+    const noseDist = Math.hypot(u / 0.18, (v - 0.08) / 0.26);
+    if (noseDist < 1.0) z += (1.0 - noseDist * noseDist) * 0.035;
 
     return { x, y, z };
   }
@@ -360,16 +357,16 @@ export class OfflineHead3D {
       }
     }
 
-    // Smooth 3D rim shading for realistic volume
-    const headCenter = this.project({ x: 0, y: 0, z: 0.2 }, cx, cy, scale);
+    // Soft studio shading directly over the center face region (no mismatched outer ellipse halo!)
+    const headCenter = this.project({ x: 0, y: 0, z: 0.16 }, cx, cy, scale);
     ctx.save();
-    const rim = ctx.createRadialGradient(headCenter.x, headCenter.y - scale * 0.12, scale * 0.50, headCenter.x, headCenter.y, scale * 1.18);
+    const rim = ctx.createRadialGradient(headCenter.x, headCenter.y - scale * 0.08, scale * 0.55, headCenter.x, headCenter.y, scale * 1.05);
     rim.addColorStop(0, 'rgba(0,0,0,0)');
-    rim.addColorStop(1, 'rgba(18,14,10,0.22)');
+    rim.addColorStop(1, 'rgba(18,14,10,0.14)');
     ctx.fillStyle = rim;
     ctx.beginPath();
-    ctx.ellipse(headCenter.x, headCenter.y, scale * 1.03, scale * 1.24, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(headCenter.x, headCenter.y, scale * 1.05, 0, Math.PI * 2);
+    ctx.clip();
     ctx.restore();
 
     // STAGE 2 ONLY: Skull-Locked Hairstyle Overlay anchored directly to REAL sculpted forehead/temple vertices!
