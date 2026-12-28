@@ -1,0 +1,18 @@
+{
+  "name": "Dressing Sense — Offline Hair Studio",
+  "short_name": "Dressing Sense",
+  "description": "100% offline mobile-first virtual hairstyle, beard, eyewear, and color try-on studio with built-in face analysis.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f7f4ef",
+  "theme_color": "#1b1815",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='42' fill='%231b1815'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='Georgia,serif' font-size='78' font-weight='600' fill='%23f6efe4'%3EDS%3C/text%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

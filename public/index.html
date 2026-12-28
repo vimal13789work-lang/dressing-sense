@@ -1,315 +1,691 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dressing Sense — Virtual Hairstyle Studio &amp; 3D Face Analysis</title>
-  <meta name="description" content="Upload your photo, capture from live camera, or record a quick 3D head-turn scan to analyze your face shape and preview realistic hairstyles matched to you." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
+  <meta name="theme-color" content="#1b1815" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>Dressing Sense — Offline Mobile Hairstyle Studio</title>
+  <meta name="description" content="100% offline mobile-first virtual hairstyle, beard, eyewear, color, and face-shape try-on studio. Photos never leave your device." />
+  <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%231b1815'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-family='Georgia,serif' font-size='15' font-weight='600' fill='%23f6efe4'%3EDS%3C/text%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="topbar">
+  <!-- Hidden file inputs -->
+  <input type="file" id="photoInput" accept="image/*" hidden />
+  <input type="file" id="videoUploadInput" accept="video/*" hidden />
+  <input type="file" id="importJsonInput" accept="application/json,.json" hidden />
+
+  <!-- Compact Mobile-First Header -->
+  <header class="topbar" id="topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">DS</div>
-      <div class="brand-text">
+      <div class="brand-info">
         <h1>Dressing Sense</h1>
-        <p data-i18n="tagline">Hair Studio &amp; 3D Face Fit</p>
+        <span class="offline-pill" id="offlinePill" title="Zero external requests or server uploads">
+          <span class="offline-dot" aria-hidden="true"></span>
+          <span data-i18n="offlineTag">100% Offline</span>
+        </span>
       </div>
     </div>
 
-    <div class="topbar-actions">
-      <input type="file" id="photoInput" accept="image/*" hidden />
-      <input type="file" id="videoUploadInput" accept="video/*" hidden />
-
-      <button type="button" class="btn btn-primary" id="btnUpload">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-        <span data-i18n="uploadPhoto">Upload Photo</span>
+    <div class="header-actions">
+      <button type="button" class="hdr-btn hdr-primary" id="btnUpload" aria-label="Upload Photo">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span class="hdr-label" data-i18n="upload">Upload</span>
       </button>
-
-      <button type="button" class="btn btn-outline" id="btnCamera">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-        <span data-i18n="liveCamera">Live Camera</span>
+      <button type="button" class="hdr-btn" id="btnCamera" aria-label="Live Camera">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span class="hdr-label" data-i18n="camera">Camera</span>
       </button>
-
-      <button type="button" class="btn btn-outline" id="btnVideoScan">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
-        <span data-i18n="videoScan">3D Video Scan</span>
+      <button type="button" class="hdr-btn" id="btnVideoScan" aria-label="3D Video Scan">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+        <span class="hdr-label" data-i18n="video3d">3D Scan</span>
       </button>
-
-      <button type="button" class="btn btn-ghost btn-lang" id="btnLang" title="Switch language">
-        <span id="langLabel">हिंग्लिश</span>
+      <button type="button" class="hdr-icon-btn desktop-only" id="btnCmd" title="Command Palette (Ctrl+K)" aria-label="Command Palette">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       </button>
-
-      <button type="button" class="btn btn-icon" id="btnDownload" title="Download look" aria-label="Download look">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <button type="button" class="hdr-icon-btn" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+      </button>
+      <button type="button" class="hdr-icon-btn desktop-only" id="btnRedo" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>
+      </button>
+      <button type="button" class="hdr-icon-btn" id="btnLang" title="Switch Language" aria-label="Switch Language">
+        <span class="lang-txt" id="langLabel">हिंग्लिश</span>
+      </button>
+      <button type="button" class="hdr-icon-btn" id="btnSettings" title="Settings & Privacy" aria-label="Settings & Privacy">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
   </header>
 
-  <main class="studio-layout">
-    <!-- Left / Primary Stage -->
-    <section class="stage-column" aria-label="Try-on stage">
-      <div class="stage-toolbar">
-        <div class="demo-switch" role="group" aria-label="Sample portraits">
-          <span class="demo-label" data-i18n="tryDemo">Try sample:</span>
-          <button type="button" class="chip active" id="demoManBtn" data-i18n="men">Men</button>
-          <button type="button" class="chip" id="demoWomanBtn" data-i18n="women">Women</button>
+  <!-- Main Workspace -->
+  <main class="app-shell" id="appShell">
+    <!-- Stage Column (Sticky top on mobile so you always see your face live!) -->
+    <section class="stage-section" aria-label="Portrait Stage">
+      <div class="stage-top-bar">
+        <div class="chip-row">
+          <button type="button" class="mini-chip active" id="demoManBtn" data-i18n="men">Men</button>
+          <button type="button" class="mini-chip" id="demoWomanBtn" data-i18n="women">Women</button>
         </div>
 
-        <div class="stage-toggles">
-          <button type="button" class="chip" id="btnCompare" aria-pressed="false">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg>
-            <span data-i18n="compare">Before / After</span>
+        <div class="chip-row">
+          <button type="button" class="mini-chip" id="btn3dModel" aria-pressed="false">3D Model</button>
+          <button type="button" class="mini-chip" id="btnCompareCycle" aria-pressed="false">
+            <span data-i18n="compare">Compare</span>
           </button>
-          <button type="button" class="chip" id="btnMesh" aria-pressed="false">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
-            <span data-i18n="faceMesh">3D Mesh</span>
+          <button type="button" class="mini-chip" id="btnPeek" title="Press & hold to see original">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+          <button type="button" class="mini-chip" id="btnMeshQuick" aria-pressed="false" data-i18n="mesh">Mesh</button>
+          <button type="button" class="mini-chip" id="btnFocus" aria-pressed="false" title="Focus mode">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          </button>
+          <button type="button" class="mini-chip mini-chip-accent" id="btnQuickDownload" aria-label="Download">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </button>
         </div>
       </div>
 
-      <!-- Main Portrait Canvas Frame -->
+      <!-- Portrait Canvas Wrapper -->
       <div class="canvas-shell" id="canvasShell">
         <canvas id="studioCanvas" width="864" height="1152"></canvas>
 
-        <!-- Dropzone overlay during file drag -->
         <div class="drop-overlay" id="dropOverlay" hidden>
-          <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <p data-i18n="dropHere">Drop your photo here to analyze &amp; auto-style</p>
+          <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <p data-i18n="dragDrop">Drop photo or video here (stays on device)</p>
         </div>
 
-        <!-- Before / After draggable split line -->
-        <div class="split-divider" id="splitDivider" hidden role="slider" aria-label="Before and after split" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50" tabindex="0">
-          <div class="split-handle" aria-hidden="true">
-            <span>&#9664;</span><span>&#9654;</span>
-          </div>
-          <span class="split-tag split-tag-before" data-i18n="before">Before</span>
-          <span class="split-tag split-tag-after" data-i18n="after">After</span>
+        <!-- Draggable split divider (horizontal or vertical) -->
+        <div class="split-divider" id="splitDivider" hidden role="slider" aria-label="Compare divider" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50" tabindex="0">
+          <div class="split-handle">&#9664;&#9654;</div>
         </div>
 
-        <!-- Status badge inside canvas -->
         <div class="canvas-badge" id="statusBadge" role="status" aria-live="polite">
           <span class="badge-dot" aria-hidden="true"></span>
-          <span id="statusText">Analyzing face...</span>
+          <span id="statusText">Ready</span>
         </div>
 
-        <!-- Subtle drag hint -->
-        <div class="canvas-hint" id="canvasHint" data-i18n="dragHint">Drag hair to reposition · Scroll to resize</div>
+        <!-- Brush mode pill -->
+        <div class="brush-active-pill" id="brushPill" hidden>
+          <span id="brushPillText">Eraser Mode</span>
+          <button type="button" id="btnDoneBrush">Done</button>
+        </div>
+
+        <div class="canvas-error-banner" id="stageError" role="alert" hidden></div>
+        <div class="canvas-hint" id="canvasHint" data-i18n="touchHint">1-finger drag · Pinch zoom · Double-tap reset</div>
       </div>
 
-      <!-- 3D Scan Multi-Angle Scrubber (visible after video scan) -->
-      <div class="scan-scrubber" id="scanScrubber" hidden>
-        <div class="scan-scrubber-head">
-          <div>
-            <strong data-i18n="scanReady">3D Head-Turn Preview</strong>
-            <span id="scanAngleReadout" class="scan-angle">Yaw 0° · Pitch 0°</span>
+      <!-- Quick Swipeable Mobile Hairstyle Strip (always accessible right under your face!) -->
+      <div class="quick-strip" id="quickStrip" aria-label="Quick hairstyle switcher"></div>
+
+      <!-- 3D Scan Scrubber Bar (shown when a video scan is active) -->
+      <div class="scan-bar" id="scanBar" hidden>
+        <div class="scan-bar-head">
+          <strong id="scanAngleReadout">Yaw 0° · Pitch 0°</strong>
+          <div class="scan-bar-btns">
+            <button type="button" class="mini-chip" id="btnTurntable" data-i18n="scanPlay">Auto Turntable</button>
+            <button type="button" class="mini-chip" id="btnClearScan" data-i18n="exit3d">Exit 3D</button>
           </div>
-          <button type="button" class="link-btn" id="btnClearScan" data-i18n="clearScan">Exit 3D View</button>
         </div>
-        <div class="scan-scrubber-row">
-          <span class="scrubber-end" data-i18n="leftAngle">Left</span>
-          <input type="range" id="scanFrameSlider" min="0" max="0" value="0" aria-label="Scrub 3D head angle" />
-          <span class="scrubber-end" data-i18n="rightAngle">Right</span>
-        </div>
+        <input type="range" id="scanFrameSlider" min="0" max="0" value="0" aria-label="3D scan angle" />
         <div class="scan-thumbs" id="scanThumbs"></div>
       </div>
+    </section>
 
-      <!-- Face Analysis Card -->
-      <div class="analysis-card" id="analysisCard">
-        <div class="analysis-main">
-          <div class="analysis-eyebrow">
-            <span data-i18n="faceReport">Face Analysis</span>
-            <span class="engine-label" id="engineLabel">3D Landmarks</span>
-          </div>
-          <div class="analysis-title-row">
-            <h2 id="faceShapeTitle">Oval Face</h2>
-            <span class="best-pick-pill" id="bestPickBadge">Best: Textured Quiff</span>
-          </div>
-          <p class="analysis-reason" id="analysisReason">Balanced forehead and jawline proportions suit almost every modern cut—especially soft height on top.</p>
+    <!-- Panel / Bottom Sheet Column -->
+    <section class="panel-section" aria-label="Studio Controls">
+      <!-- Desktop tab bar (hidden on mobile where bottom nav takes over) -->
+      <nav class="desktop-tabs" role="tablist" aria-label="Studio sections">
+        <button type="button" class="dtab active" data-nav="styles" data-i18n="navStyles">Styles</button>
+        <button type="button" class="dtab" data-nav="studio" data-i18n="navStudio">Studio</button>
+        <button type="button" class="dtab" data-nav="color" data-i18n="navColor">Color</button>
+        <button type="button" class="dtab" data-nav="scan" data-i18n="navScan">Scan</button>
+        <button type="button" class="dtab" data-nav="saved" data-i18n="navSaved">Saved</button>
+      </nav>
+
+      <!-- TAB 1: STYLES GALLERY -->
+      <div class="tab-view active" id="view-styles">
+        <div class="search-row">
+          <input type="search" id="styleSearch" class="search-input" data-i18n-placeholder="searchPlaceholder" placeholder="Search styles, tags, vibes..." />
+          <button type="button" class="mini-chip mini-chip-accent" id="btnAutoBest" data-i18n="applyAuto">Auto Best</button>
+          <button type="button" class="mini-chip" id="btnSurprise" data-i18n="surpriseMe">Surprise</button>
         </div>
-        <div class="analysis-metrics">
-          <div class="metric">
-            <span class="metric-label" data-i18n="ratioLabel">Length / Width</span>
-            <strong id="metricRatio">1.38</strong>
+
+        <!-- Multi-filter pills -->
+        <div class="filter-scroll" role="group" aria-label="Filter hairstyles">
+          <button type="button" class="filter-pill active" data-filter="best" data-i18n="best">Best Match</button>
+          <button type="button" class="filter-pill" data-filter="all" data-i18n="all">All</button>
+          <button type="button" class="filter-pill" data-filter="men" data-i18n="men">Men</button>
+          <button type="button" class="filter-pill" data-filter="women" data-i18n="women">Women</button>
+          <button type="button" class="filter-pill" data-filter="favorites" data-i18n="favorites">Saved</button>
+          <select id="lengthFilter" class="filter-select" aria-label="Filter by length">
+            <option value="all">Length: All</option>
+            <option value="short">Short</option>
+            <option value="medium">Medium</option>
+            <option value="long">Long</option>
+          </select>
+          <select id="occasionFilter" class="filter-select" aria-label="Filter by occasion">
+            <option value="all">Occasion: All</option>
+            <option value="office">Office</option>
+            <option value="casual">Casual</option>
+            <option value="wedding">Wedding</option>
+            <option value="party">Party</option>
+            <option value="festive">Festive</option>
+          </select>
+          <select id="sortSelect" class="filter-select" aria-label="Sort hairstyles">
+            <option value="match">Sort: Match %</option>
+            <option value="name">Sort: A–Z</option>
+            <option value="trending">Sort: Trending</option>
+          </select>
+        </div>
+
+        <!-- Gallery grid -->
+        <div class="gallery-grid" id="galleryGrid"></div>
+
+        <!-- Recently Tried -->
+        <div class="subsection" id="recentSection" hidden>
+          <div class="subsection-head">
+            <h3 data-i18n="recentTitle">Recently Tried</h3>
           </div>
-          <div class="metric">
-            <span class="metric-label" data-i18n="jawLabel">Jaw Balance</span>
-            <strong id="metricJaw">0.82</strong>
+          <div class="h-scroll-row" id="recentRow"></div>
+        </div>
+
+        <!-- Complete Look Presets -->
+        <div class="subsection">
+          <div class="subsection-head">
+            <h3 data-i18n="quickLooks">Complete Look Presets</h3>
           </div>
-          <div class="metric">
-            <span class="metric-label" data-i18n="poseLabel">Head Pose</span>
-            <strong id="metricPose">0° / 0°</strong>
-          </div>
-          <button type="button" class="btn btn-outline btn-sm" id="btnAutoFit">
-            <span data-i18n="autoBest">Auto Best Fit</span>
-          </button>
+          <div class="preset-grid" id="lookPresetGrid"></div>
         </div>
       </div>
 
-      <!-- Fine-Tune Controls -->
-      <div class="controls-card">
-        <div class="controls-tabs" role="tablist" aria-label="Styling adjustments">
-          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="fit" data-i18n="tabFit">Fit &amp; 3D Pose</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="color" data-i18n="tabColor">Hair Shade</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="blend" data-i18n="tabBlend">Blend &amp; Finish</button>
-          <button type="button" class="link-btn reset-btn" id="btnResetFit" data-i18n="reset">Reset</button>
+      <!-- TAB 2: STUDIO (FIT / BRUSH / LAYERS / PHOTO / GUIDES) -->
+      <div class="tab-view" id="view-studio" hidden>
+        <div class="subtab-bar" role="tablist">
+          <button type="button" class="subtab active" data-sub="fit" data-i18n="subFit">Hair Fit</button>
+          <button type="button" class="subtab" data-sub="brush" data-i18n="subBrush">Eraser</button>
+          <button type="button" class="subtab" data-sub="layers" data-i18n="subLayers">Beard &amp; Glasses</button>
+          <button type="button" class="subtab" data-sub="photo" data-i18n="subPhoto">Photo</button>
+          <button type="button" class="subtab" data-sub="guides" data-i18n="subGuides">Guides</button>
         </div>
 
-        <div class="tab-panel active" id="panel-fit" role="tabpanel">
-          <div class="slider-grid">
-            <label class="slider-item">
-              <span data-i18n="size">Size</span>
-              <strong id="valScale">100%</strong>
-              <input type="range" id="ctrlScale" min="65" max="155" value="100" />
+        <!-- Sub: Fit -->
+        <div class="subview active" id="sub-fit">
+          <div class="control-grid">
+            <label class="ctrl-row"><span data-i18n="size">Size</span><strong id="vScale">100%</strong><input type="range" id="cScale" min="60" max="160" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="offsetY">Move Y</span><strong id="vOffsetY">0</strong><input type="range" id="cOffsetY" min="-160" max="160" value="0" /></label>
+            <label class="ctrl-row"><span data-i18n="offsetX">Move X</span><strong id="vOffsetX">0</strong><input type="range" id="cOffsetX" min="-140" max="140" value="0" /></label>
+            <label class="ctrl-row"><span data-i18n="stretchX">Width</span><strong id="vStretchX">100%</strong><input type="range" id="cStretchX" min="75" max="130" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="stretchY">Height</span><strong id="vStretchY">100%</strong><input type="range" id="cStretchY" min="75" max="130" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="tilt">Tilt</span><strong id="vTilt">0°</strong><input type="range" id="cTilt" min="-30" max="30" value="0" /></label>
+            <label class="ctrl-row"><span data-i18n="yaw">3D Yaw</span><strong id="vYaw">0°</strong><input type="range" id="cYaw" min="-35" max="35" value="0" /></label>
+            <label class="ctrl-row"><span data-i18n="pitch">3D Pitch</span><strong id="vPitch">0°</strong><input type="range" id="cPitch" min="-25" max="25" value="0" /></label>
+          </div>
+          <div class="action-row">
+            <button type="button" class="mini-chip" id="btnFlip" aria-pressed="false" data-i18n="flipH">Flip H</button>
+            <button type="button" class="mini-chip" id="btnLockHair" aria-pressed="false" data-i18n="lockHair">Lock Layer</button>
+            <button type="button" class="mini-chip" id="btnResetFit" data-i18n="reset">Reset Fit</button>
+          </div>
+        </div>
+
+        <!-- Sub: Freehand Eraser / Restore Brush -->
+        <div class="subview" id="sub-brush" hidden>
+          <p class="helper-note" data-i18n="brushTip">Paint directly on the photo to hide or restore stray hair around ears, glasses, or forehead.</p>
+          <div class="action-row">
+            <button type="button" class="mini-chip" id="btnBrushToggle" aria-pressed="false">Start Painting</button>
+            <button type="button" class="mini-chip active" id="btnModeErase" data-i18n="erase">Erase</button>
+            <button type="button" class="mini-chip" id="btnModeRestore" data-i18n="restore">Restore</button>
+            <button type="button" class="mini-chip" id="btnClearMask" data-i18n="clearMask">Clear Mask</button>
+          </div>
+          <div class="control-grid">
+            <label class="ctrl-row"><span data-i18n="brushSize">Brush Size</span><strong id="vBrushSize">28 px</strong><input type="range" id="cBrushSize" min="8" max="80" value="28" /></label>
+            <label class="ctrl-row"><span data-i18n="brushSoft">Softness</span><strong id="vBrushSoft">65%</strong><input type="range" id="cBrushSoft" min="10" max="100" value="65" /></label>
+          </div>
+        </div>
+
+        <!-- Sub: Beard, Eyewear & Accessories -->
+        <div class="subview" id="sub-layers" hidden>
+          <div class="layer-switches">
+            <button type="button" class="mini-chip active" id="tglHair" aria-pressed="true" data-i18n="hairLayer">Hair</button>
+            <button type="button" class="mini-chip active" id="tglBeard" aria-pressed="true" data-i18n="beardLayer">Beard</button>
+            <button type="button" class="mini-chip active" id="tglEyewear" aria-pressed="true" data-i18n="eyewearLayer">Eyewear</button>
+            <button type="button" class="mini-chip active" id="tglAccessory" aria-pressed="true" data-i18n="accessoryLayer">Accessory</button>
+          </div>
+
+          <div class="subsection-head"><h3 data-i18n="beardLayer">Beard &amp; Mustache</h3><label class="inline-chk"><input type="checkbox" id="chkBeardSync" checked /> <span data-i18n="beardColorSync">Match Hair</span></label></div>
+          <div class="h-scroll-row" id="beardRow"></div>
+          <div class="control-grid">
+            <label class="ctrl-row"><span>Size</span><strong id="vBeardScale">100%</strong><input type="range" id="cBeardScale" min="75" max="130" value="100" /></label>
+            <label class="ctrl-row"><span>Move Y</span><strong id="vBeardY">0</strong><input type="range" id="cBeardY" min="-60" max="60" value="0" /></label>
+            <label class="ctrl-row"><span>Opacity</span><strong id="vBeardOp">80%</strong><input type="range" id="cBeardOp" min="25" max="100" value="80" /></label>
+          </div>
+
+          <div class="subsection-head"><h3 data-i18n="eyewearLayer">Eyewear &amp; Shades</h3></div>
+          <div class="h-scroll-row" id="eyewearRow"></div>
+          <div class="h-scroll-row" id="lensTintRow"></div>
+          <div class="control-grid">
+            <label class="ctrl-row"><span>Size</span><strong id="vEyeScale">100%</strong><input type="range" id="cEyeScale" min="75" max="130" value="100" /></label>
+            <label class="ctrl-row"><span>Move Y</span><strong id="vEyeY">0</strong><input type="range" id="cEyeY" min="-60" max="60" value="0" /></label>
+            <label class="ctrl-row"><span>Tilt</span><strong id="vEyeTilt">0°</strong><input type="range" id="cEyeTilt" min="-20" max="20" value="0" /></label>
+          </div>
+
+          <div class="subsection-head"><h3 data-i18n="accessoryLayer">Hair Accessories</h3></div>
+          <div class="h-scroll-row" id="accessoryRow"></div>
+        </div>
+
+        <!-- Sub: Photo Studio Editor -->
+        <div class="subview" id="sub-photo" hidden>
+          <div class="subsection-head"><h3 data-i18n="photoFilter">Studio Filter</h3><button type="button" class="link-btn" id="btnAutoEnhance" data-i18n="autoEnhance">Auto Enhance</button></div>
+          <div class="h-scroll-row" id="photoFilterRow"></div>
+          <div class="control-grid">
+            <label class="ctrl-row"><span data-i18n="bokeh">Portrait Blur</span><strong id="vBokeh">0%</strong><input type="range" id="cBokeh" min="0" max="100" value="0" /></label>
+            <label class="ctrl-row"><span data-i18n="brightness">Brightness</span><strong id="vPBri">100%</strong><input type="range" id="cPBri" min="60" max="140" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="contrast">Contrast</span><strong id="vPCon">100%</strong><input type="range" id="cPCon" min="60" max="145" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="warmth">Warmth</span><strong id="vPWarm">0</strong><input type="range" id="cPWarm" min="-45" max="45" value="0" /></label>
+            <label class="ctrl-row"><span data-i18n="saturation">Saturation</span><strong id="vPSat">100%</strong><input type="range" id="cPSat" min="0" max="160" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="vignette">Vignette</span><strong id="vPVig">0%</strong><input type="range" id="cPVig" min="0" max="100" value="0" /></label>
+          </div>
+          <div class="action-row">
+            <button type="button" class="mini-chip" id="btnRotL" data-i18n="rotateL">Rotate L</button>
+            <button type="button" class="mini-chip" id="btnRotR" data-i18n="rotateR">Rotate R</button>
+            <button type="button" class="mini-chip" id="btnMirrorPhoto" aria-pressed="false" data-i18n="mirrorPhoto">Mirror Photo</button>
+            <button type="button" class="mini-chip" id="btnResetPhoto" data-i18n="resetPhoto">Reset Photo</button>
+          </div>
+        </div>
+
+        <!-- Sub: Overlays & Guides -->
+        <div class="subview" id="sub-guides" hidden>
+          <div class="guide-grid">
+            <button type="button" class="mini-chip" id="gMesh" aria-pressed="false">3D Face Mesh</button>
+            <button type="button" class="mini-chip" id="gGolden" aria-pressed="false">Golden Ratio (1.618)</button>
+            <button type="button" class="mini-chip" id="gThirds" aria-pressed="false">Rule of Thirds</button>
+            <button type="button" class="mini-chip" id="gSymmetry" aria-pressed="false">Symmetry Axis</button>
+            <button type="button" class="mini-chip" id="gAnchor" aria-pressed="false">Hairline Crosshair</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: COLOR LAB -->
+      <div class="tab-view" id="view-color" hidden>
+        <div class="subtab-bar" role="tablist">
+          <button type="button" class="subtab active" data-csub="shade" data-i18n="shadeTab">Shade &amp; Tone</button>
+          <button type="button" class="subtab" data-csub="ombre" data-i18n="ombreTab">Ombre / Balayage</button>
+          <button type="button" class="subtab" data-csub="blend" data-i18n="blendTab">Blend &amp; Gloss</button>
+        </div>
+
+        <div class="csubview active" id="csub-shade">
+          <div class="swatch-grid" id="swatchGrid"></div>
+          <div class="custom-color-row">
+            <label class="color-picker-wrap">
+              <span data-i18n="customHex">Custom</span>
+              <input type="color" id="customColorPicker" value="#6c3b23" />
             </label>
-            <label class="slider-item">
-              <span data-i18n="vertical">Height (Y)</span>
-              <strong id="valY">0 px</strong>
-              <input type="range" id="ctrlY" min="-140" max="140" value="0" />
+            <button type="button" class="mini-chip" id="btnMatchUndertone" data-i18n="autoMatchTone">Match Skin Tone</button>
+            <button type="button" class="mini-chip" id="btnMatchLight" data-i18n="autoMatchLight">Match Light</button>
+          </div>
+          <label class="ctrl-row single-ctrl"><span data-i18n="intensity">Shade Intensity</span><strong id="vTint">0%</strong><input type="range" id="cTint" min="0" max="100" value="0" /></label>
+        </div>
+
+        <div class="csubview" id="csub-ombre" hidden>
+          <label class="toggle-line"><input type="checkbox" id="chkOmbre" /> <span data-i18n="enableOmbre">Enable Dual-Tone / Ombre</span></label>
+          <div class="h-scroll-row" id="ombreRow"></div>
+          <div class="control-grid">
+            <label class="color-picker-wrap">
+              <span data-i18n="tipColor">Tip Color</span>
+              <input type="color" id="ombreColorPicker" value="#b6894b" />
             </label>
-            <label class="slider-item">
-              <span data-i18n="horizontal">Left / Right (X)</span>
-              <strong id="valX">0 px</strong>
-              <input type="range" id="ctrlX" min="-120" max="120" value="0" />
-            </label>
-            <label class="slider-item">
-              <span data-i18n="tilt">Tilt</span>
-              <strong id="valTilt">0°</strong>
-              <input type="range" id="ctrlTilt" min="-25" max="25" value="0" />
-            </label>
-            <label class="slider-item">
-              <span data-i18n="yaw">3D Turn (Yaw)</span>
-              <strong id="valYaw">0°</strong>
-              <input type="range" id="ctrlYaw" min="-35" max="35" value="0" />
-            </label>
-            <div class="slider-item flip-row">
-              <span data-i18n="orientation">Direction</span>
-              <button type="button" class="chip" id="btnFlip" aria-pressed="false" data-i18n="flipH">Flip Horizontal</button>
+            <label class="ctrl-row"><span data-i18n="splitHeight">Blend Height</span><strong id="vOmbreSplit">56%</strong><input type="range" id="cOmbreSplit" min="20" max="85" value="56" /></label>
+            <label class="ctrl-row"><span data-i18n="highlightAmt">Strength</span><strong id="vOmbreStr">58%</strong><input type="range" id="cOmbreStr" min="0" max="100" value="58" /></label>
+          </div>
+        </div>
+
+        <div class="csubview" id="csub-blend" hidden>
+          <div class="control-grid">
+            <label class="ctrl-row"><span data-i18n="opacity">Opacity</span><strong id="vHOp">97%</strong><input type="range" id="cHOp" min="35" max="100" value="97" /></label>
+            <label class="ctrl-row"><span data-i18n="glossSheen">Gloss Sheen</span><strong id="vGloss">0%</strong><input type="range" id="cGloss" min="0" max="100" value="0" /></label>
+            <label class="ctrl-row"><span data-i18n="brightness">Brightness</span><strong id="vHBri">100%</strong><input type="range" id="cHBri" min="60" max="145" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="contrast">Contrast</span><strong id="vHCon">100%</strong><input type="range" id="cHCon" min="65" max="145" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="saturation">Saturation</span><strong id="vHSat">100%</strong><input type="range" id="cHSat" min="0" max="160" value="100" /></label>
+            <label class="ctrl-row"><span data-i18n="hueShift">Hue Shift</span><strong id="vHue">0°</strong><input type="range" id="cHue" min="-35" max="35" value="0" /></label>
+            <label class="ctrl-row"><span data-i18n="rootShadow">Root Shadow</span><strong id="vShadow">22%</strong><input type="range" id="cShadow" min="0" max="60" value="22" /></label>
+            <label class="ctrl-row"><span data-i18n="softness">Softness</span><strong id="vSoft">25%</strong><input type="range" id="cSoft" min="0" max="100" value="25" /></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: OFFLINE FACE ANALYSIS & BARBER BRIEF -->
+      <div class="tab-view" id="view-scan" hidden>
+        <div class="report-card">
+          <div class="report-head">
+            <div>
+              <span class="eyebrow" data-i18n="faceAnalysis">Offline Face Analysis</span>
+              <h2 id="aFaceShape">Oval Face</h2>
+            </div>
+            <span class="badge-soft" id="aEngine">Offline CV Engine</span>
+          </div>
+          <p class="body-muted" id="aAdvice"></p>
+
+          <div class="metric-grid">
+            <div class="mbox"><span data-i18n="goldenRatio">Golden Ratio</span><strong id="aGolden">91%</strong></div>
+            <div class="mbox"><span data-i18n="symmetry">Symmetry</span><strong id="aSym">94%</strong></div>
+            <div class="mbox"><span data-i18n="lengthWidth">L / W Ratio</span><strong id="aRatio">1.38</strong></div>
+            <div class="mbox"><span data-i18n="jawBalance">Jaw Balance</span><strong id="aJaw">0.80</strong></div>
+            <div class="mbox"><span data-i18n="undertone">Undertone</span><strong id="aUndertone">Warm</strong></div>
+            <div class="mbox"><span data-i18n="skinDepth">Skin Tone</span><strong id="aSkinDepth">Medium</strong></div>
+          </div>
+
+          <div class="swatch-detected-row">
+            <div class="det-chip"><span class="det-dot" id="detSkinDot"></span><span id="detSkinTxt">Skin</span></div>
+            <div class="det-chip"><span class="det-dot" id="detHairDot"></span><span id="detHairTxt">Natural Hair</span></div>
+          </div>
+
+          <div class="thirds-bar-wrap">
+            <span class="mini-label">Facial Thirds (Upper / Mid / Lower)</span>
+            <div class="thirds-bar" id="thirdsBar">
+              <div id="tUpper" style="width:33%">33%</div>
+              <div id="tMid" style="width:34%">34%</div>
+              <div id="tLower" style="width:33%">33%</div>
             </div>
           </div>
         </div>
 
-        <div class="tab-panel" id="panel-color" role="tabpanel" hidden>
-          <div class="swatch-row" id="swatchRow" role="group" aria-label="Hair color shades"></div>
-          <label class="slider-item single-slider">
-            <span data-i18n="shadeIntensity">Shade Intensity</span>
-            <strong id="valTint">0%</strong>
-            <input type="range" id="ctrlTint" min="0" max="100" value="0" />
-          </label>
+        <div class="report-card">
+          <div class="report-head">
+            <h3 data-i18n="photoHealth">Photo Quality Audit</h3>
+            <strong id="qOverall" class="score-hi">91/100</strong>
+          </div>
+          <div class="quality-bars">
+            <div class="qbar"><span data-i18n="lighting">Lighting</span><div><i id="qbLight"></i></div><b id="qvLight">92</b></div>
+            <div class="qbar"><span data-i18n="framing">Framing</span><div><i id="qbFrame"></i></div><b id="qvFrame">95</b></div>
+            <div class="qbar"><span data-i18n="sharpnessLbl">Sharpness</span><div><i id="qbSharp"></i></div><b id="qvSharp">90</b></div>
+            <div class="qbar"><span data-i18n="contrast">Contrast</span><div><i id="qbCon"></i></div><b id="qvCon">88</b></div>
+          </div>
         </div>
 
-        <div class="tab-panel" id="panel-blend" role="tabpanel" hidden>
-          <div class="slider-grid">
-            <label class="slider-item">
-              <span data-i18n="opacity">Opacity</span>
-              <strong id="valOpacity">97%</strong>
-              <input type="range" id="ctrlOpacity" min="40" max="100" value="97" />
-            </label>
-            <label class="slider-item">
-              <span data-i18n="brightness">Brightness</span>
-              <strong id="valBrightness">100%</strong>
-              <input type="range" id="ctrlBrightness" min="65" max="135" value="100" />
-            </label>
-            <label class="slider-item">
-              <span data-i18n="contrast">Contrast</span>
-              <strong id="valContrast">100%</strong>
-              <input type="range" id="ctrlContrast" min="70" max="140" value="100" />
-            </label>
-            <label class="slider-item">
-              <span data-i18n="hairlineSoft">Hairline Feather</span>
-              <strong id="valFeather">28%</strong>
-              <input type="range" id="ctrlFeather" min="0" max="100" value="28" />
-            </label>
+        <div class="report-card">
+          <div class="report-head">
+            <h3>Style Compatibility Chart</h3>
+            <span class="badge-soft" id="recGoalBadge">Multi-Factor</span>
+          </div>
+          <p class="body-muted" id="recGoalText"></p>
+          <div class="chart-list" id="matchChartList"></div>
+          <div class="swatch-detected-row" id="recColorRow"></div>
+        </div>
+
+        <div class="report-card">
+          <h3 data-i18n="barberBrief">Barber / Stylist Brief</h3>
+          <p class="brief-box" id="barberBriefText"></p>
+          <p class="avoid-note"><strong data-i18n="avoidHeading">Caution:</strong> <span id="aAvoidText"></span></p>
+          <div class="action-row">
+            <button type="button" class="mini-chip mini-chip-accent" id="btnCopyBrief" data-i18n="copyBrief">Copy Brief</button>
+            <button type="button" class="mini-chip" id="btnDownloadCard" data-i18n="downloadCard">Save Card PNG</button>
+            <button type="button" class="mini-chip" id="btnPrintBrief" data-i18n="printBrief">Print Sheet</button>
           </div>
         </div>
       </div>
-    </section>
 
-    <!-- Right / Hairstyle Lookbook Gallery -->
-    <aside class="gallery-column" aria-label="Hairstyle gallery">
-      <div class="gallery-header">
-        <div>
-          <h2 data-i18n="galleryTitle">Choose a Hairstyle</h2>
-          <p data-i18n="gallerySub">Click any photo to apply it directly to your face</p>
+      <!-- TAB 5: LOOKBOOK, COMPARE & EXPORT -->
+      <div class="tab-view" id="view-saved" hidden>
+        <div class="report-card">
+          <h3 data-i18n="compareMode">Comparison Mode</h3>
+          <div class="action-row">
+            <button type="button" class="mini-chip active" data-cmp="single" data-i18n="single">Single</button>
+            <button type="button" class="mini-chip" data-cmp="split-h" data-i18n="splitH">Split H</button>
+            <button type="button" class="mini-chip" data-cmp="split-v" data-i18n="splitV">Split V</button>
+            <button type="button" class="mini-chip" data-cmp="side-by-side" data-i18n="sideBySide">2-Up</button>
+            <button type="button" class="mini-chip" data-cmp="quad" data-i18n="quadGrid">2×2 Quad</button>
+          </div>
+          <div class="slot-row">
+            <span class="mini-label" data-i18n="pinSlot">Pin Current Style to Quad Slot:</span>
+            <div class="action-row">
+              <button type="button" class="mini-chip" data-slot="0">Slot A</button>
+              <button type="button" class="mini-chip" data-slot="1">Slot B</button>
+              <button type="button" class="mini-chip" data-slot="2">Slot C</button>
+              <button type="button" class="mini-chip" data-slot="3">Slot D</button>
+            </div>
+          </div>
         </div>
-        <span class="gallery-count" id="galleryCount">9 styles</span>
+
+        <div class="report-card">
+          <h3 data-i18n="exportStudio">Export &amp; Share</h3>
+          <div class="control-grid">
+            <label class="ctrl-row"><span data-i18n="format">Format</span>
+              <select id="expFormat" class="filter-select">
+                <option value="png">PNG (Lossless)</option>
+                <option value="jpeg">JPEG (Compact)</option>
+                <option value="webp">WebP (Modern)</option>
+              </select>
+            </label>
+            <label class="ctrl-row"><span data-i18n="scale">Resolution</span>
+              <select id="expScale" class="filter-select">
+                <option value="1">1× Standard</option>
+                <option value="2">2× HD</option>
+                <option value="3">3× Ultra</option>
+              </select>
+            </label>
+            <label class="ctrl-row"><span data-i18n="quality">Quality</span><strong id="vExpQ">92%</strong><input type="range" id="cExpQ" min="50" max="100" value="92" /></label>
+          </div>
+          <label class="inline-chk"><input type="checkbox" id="chkWatermark" /> <span data-i18n="watermark">Add Dressing Sense tag</span></label>
+          <div class="action-row">
+            <button type="button" class="mini-chip mini-chip-accent" id="btnExportLook" data-i18n="downloadLook">Download Look</button>
+            <button type="button" class="mini-chip" id="btnExportCollage" data-i18n="downloadCollage">Before/After Collage</button>
+            <button type="button" class="mini-chip" id="btnCopyImg" data-i18n="copyImage">Copy Image</button>
+            <button type="button" class="mini-chip" id="btnShareImg" data-i18n="shareLook">Share</button>
+          </div>
+        </div>
+
+        <div class="report-card">
+          <h3 data-i18n="saveLook">Save This Look</h3>
+          <div class="save-form">
+            <input type="text" id="lookNameInput" class="search-input" data-i18n-placeholder="lookNamePlaceholder" placeholder="e.g. Wedding Quiff Look" />
+            <input type="text" id="lookNotesInput" class="search-input" data-i18n-placeholder="lookNotesPlaceholder" placeholder="Notes for your barber..." />
+            <div class="action-row">
+              <div class="star-picker" id="starPicker" aria-label="Rating">
+                <button type="button" data-star="1">★</button>
+                <button type="button" data-star="2">★</button>
+                <button type="button" data-star="3">★</button>
+                <button type="button" data-star="4">★</button>
+                <button type="button" data-star="5" class="lit">★</button>
+              </div>
+              <button type="button" class="mini-chip mini-chip-accent" id="btnSaveLook">Save Offline</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="report-card">
+          <div class="report-head">
+            <h3 data-i18n="savedLooks">My Lookbook</h3>
+            <span class="mini-label" id="lookbookCount">0 saved</span>
+          </div>
+          <div class="lookbook-list" id="lookbookList"></div>
+        </div>
       </div>
 
-      <div class="filter-tabs" role="tablist" aria-label="Filter hairstyles">
-        <button type="button" class="filter-btn active" role="tab" aria-selected="true" data-filter="best" data-i18n="filterBest">Best Match</button>
-        <button type="button" class="filter-btn" role="tab" aria-selected="false" data-filter="all" data-i18n="filterAll">All</button>
-        <button type="button" class="filter-btn" role="tab" aria-selected="false" data-filter="men" data-i18n="men">Men</button>
-        <button type="button" class="filter-btn" role="tab" aria-selected="false" data-filter="women" data-i18n="women">Women</button>
-      </div>
-
-      <div class="gallery-grid" id="galleryGrid"></div>
-
-      <div class="privacy-note">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        <span data-i18n="privacyNote">Your photos and video scans stay private on your device. Nothing is uploaded to any server.</span>
-      </div>
-    </aside>
+      <p class="privacy-footer" data-i18n="offlineNotice">100% Offline Engine: Your photos, camera frames, and video scans NEVER leave your device.</p>
+    </section>
   </main>
+
+  <!-- Sticky Mobile Thumb-Zone Bottom Navigation Bar (5 tabs) -->
+  <nav class="bottom-nav" role="tablist" aria-label="Mobile navigation">
+    <button type="button" class="bnav-btn active" data-nav="styles" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span data-i18n="navStyles">Styles</span>
+    </button>
+    <button type="button" class="bnav-btn" data-nav="studio" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+      <span data-i18n="navStudio">Studio</span>
+    </button>
+    <button type="button" class="bnav-btn" data-nav="color" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+      <span data-i18n="navColor">Color</span>
+    </button>
+    <button type="button" class="bnav-btn" data-nav="scan" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="11" r="3"/><path d="M7 18c1.5-2 3.2-3 5-3s3.5 1 5 3"/></svg>
+      <span data-i18n="navScan">Scan</span>
+    </button>
+    <button type="button" class="bnav-btn" data-nav="saved" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+      <span data-i18n="navSaved">Saved</span>
+    </button>
+  </nav>
 
   <!-- Live Camera Modal -->
   <div class="modal-backdrop" id="cameraModal" hidden>
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="cameraModalTitle">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="camTitle">
       <div class="modal-head">
         <div>
-          <h3 id="cameraModalTitle" data-i18n="cameraTitle">Live Camera Photo</h3>
-          <p data-i18n="cameraSub">Align your face inside the oval guide and look straight ahead</p>
+          <h3 id="camTitle" data-i18n="cameraTitle">Live Camera Studio</h3>
+          <p class="modal-sub">Stays 100% on your device</p>
         </div>
         <button type="button" class="modal-close" data-close="cameraModal" aria-label="Close">&times;</button>
       </div>
-
-      <div class="camera-stage">
+      <div class="camera-stage" id="cameraStage">
         <video id="cameraVideo" autoplay playsinline muted></video>
+        <div class="cam-flash" id="camFlash" hidden></div>
         <div class="oval-guide" aria-hidden="true"></div>
+        <div class="cam-grid" id="camGrid" hidden></div>
         <div class="countdown-overlay" id="cameraCountdown" hidden>3</div>
         <div class="camera-error" id="cameraError" role="alert" hidden></div>
       </div>
-
-      <div class="modal-actions">
-        <button type="button" class="btn btn-outline" id="btnCameraTimer" data-i18n="timerSnap">3s Timer</button>
-        <button type="button" class="btn btn-primary" id="btnCameraCapture" data-i18n="captureNow">Capture Photo</button>
+      <div class="modal-actions modal-actions-wrap">
+        <button type="button" class="mini-chip" id="btnCamFlip">Switch Cam</button>
+        <button type="button" class="mini-chip" id="btnCamGrid">Grid</button>
+        <button type="button" class="mini-chip" id="btnCamTimer">3s Timer</button>
+        <button type="button" class="mini-chip mini-chip-accent" id="btnCameraCapture">Capture</button>
       </div>
     </div>
   </div>
 
-  <!-- Short 3D Video Scan Modal -->
+  <!-- 3D Full Multi-Angle Video Scan Modal -->
   <div class="modal-backdrop" id="scanModal" hidden>
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="scanModalTitle">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
       <div class="modal-head">
         <div>
-          <h3 id="scanModalTitle" data-i18n="scanTitle">3D Short Video Scan</h3>
-          <p data-i18n="scanSub">Record a 4-second head turn or upload a short clip so styles track your face angles</p>
+          <h3 id="scanTitle" data-i18n="scanTitle">3D Full Face Video Scan</h3>
+          <p class="modal-sub">10s recommended: Front → Left → Right → Up → Down</p>
         </div>
         <button type="button" class="modal-close" data-close="scanModal" aria-label="Close">&times;</button>
       </div>
-
       <div class="camera-stage">
         <video id="scanVideo" autoplay playsinline muted></video>
-        <div class="oval-guide scan-guide" id="scanGuide" aria-hidden="true"></div>
-        <div class="scan-prompt-pill" id="scanPromptPill" data-i18n="scanReadyCue">Ready: Look Center &rarr; Left &rarr; Right</div>
-        <div class="scan-progress" id="scanProgress" hidden>
-          <div class="scan-progress-bar" id="scanProgressBar"></div>
-        </div>
+        <div class="oval-guide" id="scanGuide"></div>
+        <div class="scan-cue" id="scanCue">Ready: Slow 10s turn (Front · Left · Right · Up · Down)</div>
+        <div class="scan-progress" id="scanProgress" hidden><div id="scanProgressBar"></div></div>
         <div class="camera-error" id="scanError" role="alert" hidden></div>
       </div>
+      <div class="modal-actions modal-actions-wrap">
+        <button type="button" class="mini-chip" id="btnUploadVideo">Upload Video</button>
+        <button type="button" class="mini-chip" id="btnScan5s">5s Quick</button>
+        <button type="button" class="mini-chip mini-chip-accent" id="btnStartScan">10s Full 3D</button>
+        <button type="button" class="mini-chip" id="btnScan15s">15s Ultra</button>
+      </div>
+    </div>
+  </div>
 
-      <div class="modal-actions modal-actions-split">
-        <button type="button" class="btn btn-outline" id="btnUploadVideo" data-i18n="uploadClip">Upload Short Video</button>
-        <button type="button" class="btn btn-primary" id="btnStartScan" data-i18n="startScan">Start 4s Scan</button>
+  <!-- Settings, Theme & Privacy Modal -->
+  <div class="modal-backdrop" id="settingsModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="settingsTitle" data-i18n="settingsTitle">Settings &amp; Privacy</h3>
+          <p class="modal-sub">Strict offline CSP active · 0 external calls</p>
+        </div>
+        <button type="button" class="modal-close" data-close="settingsModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-row">
+          <span data-i18n="themeLabel">Studio Theme</span>
+          <div class="chip-row">
+            <button type="button" class="mini-chip active" id="themeLightBtn">Light</button>
+            <button type="button" class="mini-chip" id="themeDarkBtn">Dark</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span data-i18n="densityLabel">Gallery Size</span>
+          <div class="chip-row">
+            <button type="button" class="mini-chip active" id="densNormBtn">Normal</button>
+            <button type="button" class="mini-chip" id="densCompactBtn">Compact</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span data-i18n="backupTitle">Backup &amp; Privacy</span>
+          <div class="chip-row">
+            <button type="button" class="mini-chip" id="btnExportJson" data-i18n="exportJson">Export JSON</button>
+            <button type="button" class="mini-chip" id="btnImportJson" data-i18n="importJson">Import JSON</button>
+            <button type="button" class="mini-chip danger-chip" id="btnWipeData" data-i18n="wipeData">Clear All</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>Help &amp; Shortcuts</span>
+          <div class="chip-row">
+            <button type="button" class="mini-chip" id="btnOpenTour">Quick Tour</button>
+            <button type="button" class="mini-chip" id="btnOpenKeys">Shortcuts (?)</button>
+          </div>
+        </div>
+        <p class="offline-box"><strong>Offline Guarantee:</strong> Content-Security-Policy blocks external domains &amp; HTTP POST uploads are rejected by the server. Every face scan, edit, and saved look runs strictly on your device.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Command Palette (Ctrl+K) -->
+  <div class="modal-backdrop" id="cmdModal" hidden>
+    <div class="modal-dialog cmd-dialog" role="dialog" aria-modal="true" aria-label="Command palette">
+      <input type="search" id="cmdInput" class="cmd-input" data-i18n-placeholder="commandPlaceholder" placeholder="Search actions, styles, tools..." />
+      <div class="cmd-list" id="cmdList"></div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div class="modal-backdrop" id="keysModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="keysTitle">
+      <div class="modal-head">
+        <h3 id="keysTitle" data-i18n="shortcutsTitle">Keyboard Shortcuts</h3>
+        <button type="button" class="modal-close" data-close="keysModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body keys-grid">
+        <div><kbd>[ / ]</kbd> Cycle hairstyles</div>
+        <div><kbd>Ctrl+Z / Y</kbd> Undo / Redo</div>
+        <div><kbd>C</kbd> Toggle Compare</div>
+        <div><kbd>M</kbd> Toggle 3D Mesh</div>
+        <div><kbd>G</kbd> Golden Ratio Grid</div>
+        <div><kbd>B</kbd> Hold Original</div>
+        <div><kbd>E</kbd> Eraser Brush</div>
+        <div><kbd>R</kbd> Reset Fit</div>
+        <div><kbd>T</kbd> Toggle Theme</div>
+        <div><kbd>L</kbd> Toggle EN / हिंग्लिश</div>
+        <div><kbd>D</kbd> Download Look</div>
+        <div><kbd>Ctrl+K</kbd> Command Palette</div>
+        <div><kbd>Arrows</kbd> Nudge Hair (Shift=10px)</div>
+        <div><kbd>Esc</kbd> Close Modal</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Tour Modal -->
+  <div class="modal-backdrop" id="tourModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+      <div class="modal-head">
+        <h3 id="tourTitle" data-i18n="tourTitle">Welcome to Dressing Sense</h3>
+        <button type="button" class="modal-close" data-close="tourModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body tour-list">
+        <p><strong>1. Add Your Photo (100% Offline):</strong> Tap Upload, Camera, or 3D Scan. Our built-in offline engine analyzes your face locally — nothing leaves your phone.</p>
+        <p><strong>2. Swipe &amp; Try Live:</strong> Use the quick carousel beneath your face to test 11 hairstyles, then add beards, glasses, shades, or Balayage in <strong>Studio</strong> &amp; <strong>Color</strong>.</p>
+        <p><strong>3. Touch Fine-Tune:</strong> Drag with 1 finger to move, pinch with 2 fingers to resize/tilt, or paint with the Eraser Brush around ears &amp; glasses.</p>
+        <p><strong>4. Compare &amp; Barber Brief:</strong> Use 2×2 Quad comparison, save looks offline to <strong>Saved</strong>, and export a Salon Brief card for your barber.</p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="mini-chip mini-chip-accent" data-close="tourModal">Let's Style</button>
       </div>
     </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

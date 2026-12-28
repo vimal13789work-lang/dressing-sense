@@ -79,5 +79,23 @@
     "hairlineY": 0.477,
     "innerWidth": 0.656,
     "innerCenterX": 0.503
+  },
+  "slick-back": {
+    "file": "assets/hair-slick-back.png",
+    "thumb": "assets/thumb-slick-back.jpg",
+    "width": 725,
+    "height": 658,
+    "hairlineY": 0.448,
+    "innerWidth": 0.705,
+    "innerCenterX": 0.5
+  },
+  "butterfly-layers": {
+    "file": "assets/hair-butterfly-layers.png",
+    "thumb": "assets/thumb-butterfly-layers.jpg",
+    "width": 595,
+    "height": 768,
+    "hairlineY": 0.151,
+    "innerWidth": 0.38,
+    "innerCenterX": 0.499
   }
 }

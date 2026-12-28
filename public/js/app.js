@@ -1,262 +1,134 @@
-import { HAIRSTYLE_CATALOG, COLOR_SHADES, FACE_SHAPES, scoreStylesForShape } from './hairstyles.js';
-import { analyzeFaceImage, MESH_CONTOURS } from './face-analyzer.js';
+import {
+  HAIRSTYLE_CATALOG, COLOR_SHADES, OMBRE_PRESETS, BEARD_STYLES, EYEWEAR_STYLES,
+  LENS_TINTS, ACCESSORIES, PHOTO_FILTERS, LOOK_PRESETS, FACE_SHAPES,
+} from './catalog.js';
+import { analyzeFaceOffline } from './offline-cv.js';
+import { StudioRenderer } from './renderer.js';
+import { OfflineHead3D } from './head3d.js';
+import { runRecommendationEngine, aggregateScanProfiles } from './recommendation-engine.js';
+import { I18N } from './i18n.js';
+import { storage, HistoryStack } from './storage.js';
 
-const I18N = {
-  en: {
-    tagline: 'Hair Studio & 3D Face Fit',
-    uploadPhoto: 'Upload Photo',
-    liveCamera: 'Live Camera',
-    videoScan: '3D Video Scan',
-    tryDemo: 'Try sample:',
-    men: 'Men',
-    women: 'Women',
-    compare: 'Before / After',
-    faceMesh: '3D Mesh',
-    dropHere: 'Drop your photo here to analyze & auto-style',
-    before: 'Before',
-    after: 'After',
-    dragHint: 'Drag hair to reposition · Scroll to resize',
-    scanReady: '3D Head-Turn Preview',
-    clearScan: 'Exit 3D View',
-    leftAngle: 'Left',
-    rightAngle: 'Right',
-    faceReport: 'Face Analysis',
-    ratioLabel: 'Length / Width',
-    jawLabel: 'Jaw Balance',
-    poseLabel: 'Head Pose',
-    autoBest: 'Auto Best Fit',
-    tabFit: 'Fit & 3D Pose',
-    tabColor: 'Hair Shade',
-    tabBlend: 'Blend & Finish',
-    reset: 'Reset',
-    size: 'Size',
-    vertical: 'Height (Y)',
-    horizontal: 'Left / Right (X)',
-    tilt: 'Tilt',
-    yaw: '3D Turn (Yaw)',
-    orientation: 'Direction',
-    flipH: 'Flip Horizontal',
-    shadeIntensity: 'Shade Intensity',
-    opacity: 'Opacity',
-    brightness: 'Brightness',
-    contrast: 'Contrast',
-    hairlineSoft: 'Hairline Feather',
-    galleryTitle: 'Choose a Hairstyle',
-    gallerySub: 'Click any photo to apply it directly to your face',
-    filterBest: 'Best Match',
-    filterAll: 'All',
-    privacyNote: 'Your photos and video scans stay private on your device. Nothing is uploaded to any server.',
-    cameraTitle: 'Live Camera Photo',
-    cameraSub: 'Align your face inside the oval guide and look straight ahead',
-    timerSnap: '3s Timer',
-    captureNow: 'Capture Photo',
-    scanTitle: '3D Short Video Scan',
-    scanSub: 'Record a 4-second head turn or upload a short clip so styles track your face angles',
-    scanReadyCue: 'Ready: Look Center → Left → Right',
-    uploadClip: 'Upload Short Video',
-    startScan: 'Start 4s Scan',
-    topPick: 'Top Pick',
-    langSwitch: 'हिंग्लिश',
-    analyzing: 'Analyzing face...',
-    readyPrefix: 'Applied:',
-  },
-  hi: {
-    tagline: 'हेयर स्टूडियो और 3D फेस फिट',
-    uploadPhoto: 'फोटो अपलोड करें',
-    liveCamera: 'लाइव कैमरा',
-    videoScan: '3D वीडियो स्कैन',
-    tryDemo: 'सैंपल देखें:',
-    men: 'मेन',
-    women: 'वुमन',
-    compare: 'पहले / बाद में',
-    faceMesh: '3D मेश',
-    dropHere: 'अपनी फोटो यहाँ छोड़ें — ऑटो एनालाइज़ और स्टाइल के लिए',
-    before: 'पहले',
-    after: 'बाद में',
-    dragHint: 'हेयर ड्रैग करके सेट करें · स्क्रॉल से साइज़ बदलें',
-    scanReady: '3D हेड-टर्न प्रीव्यू',
-    clearScan: '3D व्यू बंद करें',
-    leftAngle: 'बाएँ',
-    rightAngle: 'दाएँ',
-    faceReport: 'फेस एनालिसिस',
-    ratioLabel: 'लंबाई / चौड़ाई',
-    jawLabel: 'जॉलाइन बैलेंस',
-    poseLabel: 'हेड पोज़',
-    autoBest: 'ऑटो बेस्ट फिट',
-    tabFit: 'फिट और 3D पोज़',
-    tabColor: 'हेयर शेड',
-    tabBlend: 'ब्लेंड और फिनिश',
-    reset: 'रीसेट',
-    size: 'साइज़',
-    vertical: 'ऊपर / नीचे (Y)',
-    horizontal: 'बाएँ / दाएँ (X)',
-    tilt: 'झुकाव (Tilt)',
-    yaw: '3D घुमाव (Yaw)',
-    orientation: 'दिशा',
-    flipH: 'हॉरिज़ॉन्टल फ्लिप',
-    shadeIntensity: 'शेड गहराई',
-    opacity: 'ओपेसिटी',
-    brightness: 'ब्राइटनेस',
-    contrast: 'कंट्रास्ट',
-    hairlineSoft: 'हेयरलाइन सॉफ्टनेस',
-    galleryTitle: 'हेयरस्टाइल चुनें',
-    gallerySub: 'किसी भी फोटो पर क्लिक करें — तुरंत आपके चेहरे पर लग जाएगी',
-    filterBest: 'बेस्ट मैच',
-    filterAll: 'सभी',
-    privacyNote: 'आपकी फोटो और वीडियो आपके ही डिवाइस पर सेफ रहते हैं। कहीं अपलोड नहीं होते।',
-    cameraTitle: 'लाइव कैमरे से फोटो लें',
-    cameraSub: 'चेहरा ओवल गाइड के अंदर रखें और सीधे देखें',
-    timerSnap: '3s टाइमर',
-    captureNow: 'फोटो खींचें',
-    scanTitle: '3D छोटा वीडियो स्कैन',
-    scanSub: '4 सेकंड सिर घुमाकर स्कैन करें या छोटा वीडियो अपलोड करें',
-    scanReadyCue: 'तैयार: सामने → बाएँ → दाएँ देखें',
-    uploadClip: 'वीडियो अपलोड करें',
-    startScan: '4s स्कैन शुरू करें',
-    topPick: 'बेस्ट पिक',
-    langSwitch: 'EN',
-    analyzing: 'चेहरा स्कैन हो रहा है...',
-    readyPrefix: 'अप्लाइड:',
-  },
-};
+const ASSET_VER = 'v4';
+const renderer = new StudioRenderer();
+const head3d = new OfflineHead3D();
+const history = new HistoryStack(40);
+const prefs = storage.getPrefs();
 
 const state = {
-  lang: 'en',
+  lang: prefs.lang || 'en',
+  theme: prefs.theme || 'light',
+  density: prefs.density || 'normal',
+  activeNav: 'styles',
   filter: 'best',
+  search: '',
+  lengthFilter: 'all',
+  occasionFilter: 'all',
+  sortBy: 'match',
   demoKey: 'man',
   preferredGender: 'men',
   overlayMeta: {},
   hairImages: new Map(),
-  tintedCache: new Map(),
   baseImage: null,
   analysis: null,
   selectedStyleId: 'textured-quiff',
-  compareMode: false,
+  favorites: storage.getFavorites(),
+  recent: storage.getRecent(),
+  lookbook: storage.getLookbook(),
+  quadSlots: ['textured-quiff', 'classic-sidepart', 'slick-back', 'pompadour-fade'],
+  compareMode: 'single',
   splitRatio: 0.5,
-  showMesh: false,
+  peekOriginal: false,
+  mode3d: false,
+  lockHair: false,
+  brushActive: false,
+  brushMode: 'erase',
+  brushSize: 28,
+  brushSoft: 65,
+  starRating: 5,
+  watermark: prefs.watermark || false,
+  exportFormat: prefs.exportFormat || 'png',
+  exportScale: prefs.exportScale || 1,
+  exportQuality: prefs.exportQuality || 92,
   adjust: {
-    scale: 100,
-    offsetX: 0,
-    offsetY: 0,
-    tilt: 0,
-    yaw: 0,
-    flipH: false,
-    shadeId: 'natural',
-    tintStrength: 0,
-    opacity: 97,
-    brightness: 100,
-    contrast: 100,
-    feather: 28,
+    scale: 100, offsetX: 0, offsetY: 0, stretchX: 100, stretchY: 100,
+    tilt: 0, yaw: 0, pitch: 0, flipH: false, opacity: 97,
+    shadeId: 'natural', customHex: '#6c3b23', tintStrength: 0,
+    ombreEnabled: false, tipHex: '#b6894b', ombreSplit: 56, ombreStrength: 58,
+    glossSheen: 0, hairBrightness: 100, hairContrast: 100, hairSaturation: 100,
+    hueShift: 0, rootShadow: 22, hairSoftness: 25,
   },
-  // 3D scan state
+  layers: {
+    showHair: true, showBeard: true, showEyewear: true, showAccessory: true,
+    beardId: 'none', beardSyncHair: true, beardColor: '#211c18', beardScale: 100, beardY: 0, beardOpacity: 80,
+    eyewearId: 'none', lensTint: 'clear', eyewearScale: 100, eyewearY: 0, eyewearTilt: 0, eyewearOpacity: 96,
+    accessoryId: 'none',
+  },
+  photo: {
+    filterId: 'original', brightness: 100, contrast: 100, exposure: 0,
+    warmth: 0, saturation: 100, vignette: 0, bokeh: 0, rotateDeg: 0, mirror: false, zoom: 100,
+  },
+  guides: { mesh: false, golden: false, thirds: false, symmetry: false, anchor: false },
   scanFrames: [],
   scanIndex: 0,
-  // Camera streams
+  turntableTimer: null,
   cameraStream: null,
+  cameraFacing: 'user',
   scanStream: null,
-  isDraggingHair: false,
+  activePointers: new Map(),
+  pinchStart: null,
+  lastTapAt: 0,
   isDraggingSplit: false,
-  dragStart: { x: 0, y: 0, offsetX: 0, offsetY: 0 },
+  isPainting: false,
 };
 
-// DOM references
-const el = {
-  canvas: document.getElementById('studioCanvas'),
-  canvasShell: document.getElementById('canvasShell'),
-  dropOverlay: document.getElementById('dropOverlay'),
-  splitDivider: document.getElementById('splitDivider'),
-  statusBadge: document.getElementById('statusBadge'),
-  statusText: document.getElementById('statusText'),
-  photoInput: document.getElementById('photoInput'),
-  videoUploadInput: document.getElementById('videoUploadInput'),
-  demoManBtn: document.getElementById('demoManBtn'),
-  demoWomanBtn: document.getElementById('demoWomanBtn'),
-  btnUpload: document.getElementById('btnUpload'),
-  btnCamera: document.getElementById('btnCamera'),
-  btnVideoScan: document.getElementById('btnVideoScan'),
-  btnLang: document.getElementById('btnLang'),
-  langLabel: document.getElementById('langLabel'),
-  btnDownload: document.getElementById('btnDownload'),
-  btnCompare: document.getElementById('btnCompare'),
-  btnMesh: document.getElementById('btnMesh'),
-  btnAutoFit: document.getElementById('btnAutoFit'),
-  btnResetFit: document.getElementById('btnResetFit'),
-  btnFlip: document.getElementById('btnFlip'),
-  faceShapeTitle: document.getElementById('faceShapeTitle'),
-  engineLabel: document.getElementById('engineLabel'),
-  bestPickBadge: document.getElementById('bestPickBadge'),
-  analysisReason: document.getElementById('analysisReason'),
-  metricRatio: document.getElementById('metricRatio'),
-  metricJaw: document.getElementById('metricJaw'),
-  metricPose: document.getElementById('metricPose'),
-  galleryGrid: document.getElementById('galleryGrid'),
-  galleryCount: document.getElementById('galleryCount'),
-  swatchRow: document.getElementById('swatchRow'),
-  scanScrubber: document.getElementById('scanScrubber'),
-  scanFrameSlider: document.getElementById('scanFrameSlider'),
-  scanAngleReadout: document.getElementById('scanAngleReadout'),
-  scanThumbs: document.getElementById('scanThumbs'),
-  btnClearScan: document.getElementById('btnClearScan'),
-  cameraModal: document.getElementById('cameraModal'),
-  cameraVideo: document.getElementById('cameraVideo'),
-  cameraCountdown: document.getElementById('cameraCountdown'),
-  cameraError: document.getElementById('cameraError'),
-  btnCameraTimer: document.getElementById('btnCameraTimer'),
-  btnCameraCapture: document.getElementById('btnCameraCapture'),
-  scanModal: document.getElementById('scanModal'),
-  scanVideo: document.getElementById('scanVideo'),
-  scanGuide: document.getElementById('scanGuide'),
-  scanPromptPill: document.getElementById('scanPromptPill'),
-  scanProgress: document.getElementById('scanProgress'),
-  scanProgressBar: document.getElementById('scanProgressBar'),
-  scanError: document.getElementById('scanError'),
-  btnStartScan: document.getElementById('btnStartScan'),
-  btnUploadVideo: document.getElementById('btnUploadVideo'),
-  toast: document.getElementById('toast'),
-};
-
-const ctx = el.canvas.getContext('2d');
+const $ = (id) => document.getElementById(id);
+const canvas = $('studioCanvas');
+const canvasShell = $('canvasShell');
 let toastTimer = null;
 
-function t(key) {
-  return I18N[state.lang]?.[key] || I18N.en[key] || key;
-}
-
+function t(k) { return I18N[state.lang]?.[k] || I18N.en[k] || k; }
+function haptic(ms = 10) { try { navigator.vibrate?.(ms); } catch {} }
 function showToast(msg) {
-  el.toast.textContent = msg;
-  el.toast.hidden = false;
+  const node = $('toast');
+  node.textContent = msg;
+  node.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.toast.hidden = true;
-  }, 2600);
+  toastTimer = setTimeout(() => { node.hidden = true; }, 2500);
+}
+function showStageError(msg = '') {
+  const box = $('stageError');
+  box.textContent = msg;
+  box.hidden = !msg;
+}
+function setStatus(txt) { $('statusText').textContent = txt; }
+
+function getSnapshot() {
+  return {
+    selectedStyleId: state.selectedStyleId,
+    adjust: { ...state.adjust },
+    layers: { ...state.layers },
+    photo: { ...state.photo },
+  };
+}
+function pushHistory() {
+  history.push(getSnapshot());
+  $('btnUndo').disabled = !history.canUndo();
+  $('btnRedo').disabled = !history.canRedo();
+}
+function applySnapshot(snap) {
+  if (!snap) return;
+  state.selectedStyleId = snap.selectedStyleId;
+  Object.assign(state.adjust, snap.adjust);
+  Object.assign(state.layers, snap.layers);
+  Object.assign(state.photo, snap.photo);
+  syncAllUI();
+  renderCanvas();
+  $('btnUndo').disabled = !history.canUndo();
+  $('btnRedo').disabled = !history.canRedo();
 }
 
-function setStatus(text, ready = false) {
-  el.statusText.textContent = text;
-  el.statusBadge.classList.toggle('ready', ready);
-}
-
-function applyLanguage() {
-  document.querySelectorAll('[data-i18n]').forEach((node) => {
-    const k = node.getAttribute('data-i18n');
-    if (I18N[state.lang][k]) {
-      node.textContent = I18N[state.lang][k];
-    }
-  });
-  el.langLabel.textContent = t('langSwitch');
-  el.btnDownload.setAttribute('aria-label', state.lang === 'hi' ? 'लुक डाउनलोड करें' : 'Download look');
-  el.btnDownload.setAttribute('title', state.lang === 'hi' ? 'लुक डाउनलोड करें' : 'Download look');
-  renderSwatches();
-  renderAnalysis();
-  renderGallery();
-  const activeStyle = getSelectedStyle();
-  if (activeStyle && state.analysis) {
-    const sName = state.lang === 'hi' ? activeStyle.nameHi : activeStyle.nameEn;
-    setStatus(`${t('readyPrefix')} ${sName}`, true);
-  }
-}
-
-function getSelectedStyle() {
+function getActiveStyle() {
   return HAIRSTYLE_CATALOG.find((s) => s.id === state.selectedStyleId) || HAIRSTYLE_CATALOG[0];
 }
 
@@ -264,995 +136,1339 @@ function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = (err) => reject(err);
+    img.onerror = reject;
     img.src = src;
   });
 }
 
-async function preloadAssets() {
-  try {
-    const res = await fetch('assets/overlay-meta.json?v=2');
-    state.overlayMeta = await res.json();
-  } catch (err) {
-    console.error('Could not load overlay-meta.json', err);
-  }
-
-  await Promise.all(
-    HAIRSTYLE_CATALOG.map(async (style) => {
-      const meta = state.overlayMeta[style.id];
-      const src = `${meta?.file || `assets/hair-${style.id}.png`}?v=2`;
-      try {
-        const img = await loadImage(src);
-        state.hairImages.set(style.id, img);
-      } catch (err) {
-        console.warn('Hair image load failed:', style.id, err);
-      }
-    })
-  );
-}
-
-function resetAdjustments(keepColor = false) {
-  state.adjust.scale = 100;
-  state.adjust.offsetX = 0;
-  state.adjust.offsetY = 0;
-  state.adjust.tilt = 0;
-  state.adjust.yaw = state.analysis?.yaw || 0;
-  state.adjust.flipH = false;
-  if (!keepColor) {
-    state.adjust.shadeId = 'natural';
-    state.adjust.tintStrength = 0;
-  }
-  state.adjust.opacity = 97;
-  state.adjust.brightness = 100;
-  state.adjust.contrast = 100;
-  state.adjust.feather = 28;
-  syncSlidersFromState();
-}
-
-function syncSlidersFromState() {
-  const a = state.adjust;
-  document.getElementById('ctrlScale').value = a.scale;
-  document.getElementById('valScale').textContent = `${a.scale}%`;
-  document.getElementById('ctrlY').value = a.offsetY;
-  document.getElementById('valY').textContent = `${a.offsetY} px`;
-  document.getElementById('ctrlX').value = a.offsetX;
-  document.getElementById('valX').textContent = `${a.offsetX} px`;
-  document.getElementById('ctrlTilt').value = a.tilt;
-  document.getElementById('valTilt').textContent = `${a.tilt}°`;
-  document.getElementById('ctrlYaw').value = a.yaw;
-  document.getElementById('valYaw').textContent = `${a.yaw}°`;
-  el.btnFlip.setAttribute('aria-pressed', String(a.flipH));
-  document.getElementById('ctrlTint').value = a.tintStrength;
-  document.getElementById('valTint').textContent = `${a.tintStrength}%`;
-  document.getElementById('ctrlOpacity').value = a.opacity;
-  document.getElementById('valOpacity').textContent = `${a.opacity}%`;
-  document.getElementById('ctrlBrightness').value = a.brightness;
-  document.getElementById('valBrightness').textContent = `${a.brightness}%`;
-  document.getElementById('ctrlContrast').value = a.contrast;
-  document.getElementById('valContrast').textContent = `${a.contrast}%`;
-  document.getElementById('ctrlFeather').value = a.feather;
-  document.getElementById('valFeather').textContent = `${a.feather}%`;
-}
-
-// Luminance-preserving tinted hair cache for fast smooth rendering
-function getProcessedHairCanvas(styleId) {
-  const img = state.hairImages.get(styleId);
-  if (!img) return null;
-
-  const { shadeId, tintStrength, brightness, contrast, feather } = state.adjust;
-  const cacheKey = `${styleId}|${shadeId}|${tintStrength}|${brightness}|${contrast}|${feather}`;
-  if (state.tintedCache.has(cacheKey)) {
-    return state.tintedCache.get(cacheKey);
-  }
-
-  const off = document.createElement('canvas');
-  off.width = img.naturalWidth || img.width;
-  off.height = img.naturalHeight || img.height;
-  const octx = off.getContext('2d');
-
-  octx.filter = `brightness(${brightness}%) contrast(${contrast}%)`;
-  octx.drawImage(img, 0, 0, off.width, off.height);
-  octx.filter = 'none';
-
-  // Apply natural hair color tint preserving strand highlights & dark shadows
-  if (shadeId !== 'natural' && tintStrength > 0) {
-    const shade = COLOR_SHADES.find((s) => s.id === shadeId);
-    if (shade) {
-      const alpha = tintStrength / 100;
-      const tintLayer = document.createElement('canvas');
-      tintLayer.width = off.width;
-      tintLayer.height = off.height;
-      const tctx = tintLayer.getContext('2d');
-      tctx.drawImage(off, 0, 0);
-      tctx.globalCompositeOperation = 'source-atop';
-      tctx.fillStyle = shade.hex;
-      tctx.fillRect(0, 0, tintLayer.width, tintLayer.height);
-
-      octx.save();
-      octx.globalCompositeOperation = 'color';
-      octx.globalAlpha = alpha * 0.92;
-      octx.drawImage(tintLayer, 0, 0);
-
-      // Subtle lightness lift for brighter shades (caramel, silver)
-      if (shade.id === 'caramel' || shade.id === 'ash-silver' || shade.id === 'chestnut' || shade.id === 'auburn') {
-        octx.globalCompositeOperation = 'soft-light';
-        octx.globalAlpha = alpha * 0.45;
-        octx.drawImage(tintLayer, 0, 0);
-      } else if (shade.id === 'jet-black') {
-        octx.globalCompositeOperation = 'multiply';
-        octx.globalAlpha = alpha * 0.52;
-        octx.drawImage(tintLayer, 0, 0);
-      }
-      octx.restore();
-    }
-  }
-
-  // Subtle overall softness when feather slider > 0 (avoids cutting a pale notch across the hairline)
-  if (feather > 40) {
-    const blurPx = ((feather - 40) / 60) * 0.9;
-    const temp = document.createElement('canvas');
-    temp.width = off.width;
-    temp.height = off.height;
-    const tx = temp.getContext('2d');
-    tx.filter = `blur(${blurPx.toFixed(2)}px)`;
-    tx.drawImage(off, 0, 0);
-    octx.clearRect(0, 0, off.width, off.height);
-    octx.drawImage(temp, 0, 0);
-  }
-
-  // Keep cache small
-  if (state.tintedCache.size > 18) {
-    const firstKey = state.tintedCache.keys().next().value;
-    state.tintedCache.delete(firstKey);
-  }
-  state.tintedCache.set(cacheKey, off);
-  return off;
-}
-
-function drawMeshOverlay(targetCtx, cw, ch, landmarks) {
-  if (!landmarks) return;
-  targetCtx.save();
-  targetCtx.strokeStyle = 'rgba(227, 178, 109, 0.78)';
-  targetCtx.lineWidth = Math.max(1.2, cw / 520);
-  targetCtx.lineCap = 'round';
-  targetCtx.lineJoin = 'round';
-
-  for (const path of MESH_CONTOURS) {
-    targetCtx.beginPath();
-    path.forEach((idx, i) => {
-      const p = landmarks[idx];
-      if (!p) return;
-      if (i === 0) targetCtx.moveTo(p.x * cw, p.y * ch);
-      else targetCtx.lineTo(p.x * cw, p.y * ch);
-    });
-    targetCtx.stroke();
-  }
-
-  // Highlight hairline anchor dot
-  const top = landmarks[10];
-  if (top) {
-    targetCtx.fillStyle = '#6ad39a';
-    targetCtx.beginPath();
-    targetCtx.arc(top.x * cw, top.y * ch, Math.max(4, cw / 150), 0, Math.PI * 2);
-    targetCtx.fill();
-  }
-  targetCtx.restore();
-}
-
-function drawHairOnContext(targetCtx, cw, ch) {
-  const style = getSelectedStyle();
-  const analysis = state.analysis;
-  if (!style || !analysis) return;
-
-  const hairCanvas = getProcessedHairCanvas(style.id);
-  if (!hairCanvas) return;
-
-  const meta = state.overlayMeta[style.id] || {
-    hairlineY: 0.4,
-    innerWidth: 0.62,
-    innerCenterX: 0.5,
-  };
-
-  // Compute natural dimensions anchored to face cheekbone width & forehead hairline
-  const faceW = analysis.faceWidth * cw;
-  const userScale = state.adjust.scale / 100;
-  const baseWidth = (faceW / Math.max(meta.innerWidth, 0.30)) * (style.scaleBoost || 1.0) * userScale;
-  const aspect = hairCanvas.height / hairCanvas.width;
-  const drawW = baseWidth;
-  const drawH = drawW * aspect;
-
-  // Compute 3D head-turn warp using yaw / pitch / roll
-  const yawDeg = state.adjust.yaw;
-  const yawRad = (yawDeg * Math.PI) / 180;
-  const pitchRad = ((analysis.pitch || 0) * Math.PI) / 180;
-  const totalRollRad = (((analysis.roll || 0) + state.adjust.tilt) * Math.PI) / 180;
-
-  // Subtle horizontal compression & perspective shear simulates head rotation in 3D
-  const yawCompressX = Math.max(0.76, Math.cos(yawRad * 0.85));
-  const yawShiftX = Math.sin(yawRad) * faceW * 0.085;
-  const yawSkewY = Math.sin(yawRad) * -0.055;
-  const pitchShiftY = Math.sin(pitchRad) * faceW * 0.06;
-
-  // Anchor coordinates inside portrait canvas
-  const anchorX = analysis.hairlineX * cw + state.adjust.offsetX * (cw / 864) + yawShiftX;
-  const anchorY =
-    analysis.hairlineY * ch +
-    (style.offsetYRatio || 0) * analysis.faceHeight * ch +
-    state.adjust.offsetY * (ch / 1152) +
-    pitchShiftY;
-
-  const pivotLocalX = (meta.innerCenterX - 0.5) * drawW;
-  const pivotLocalY = (meta.hairlineY - 0.5) * drawH;
-
-  targetCtx.save();
-  targetCtx.globalAlpha = state.adjust.opacity / 100;
-  targetCtx.translate(anchorX, anchorY);
-  targetCtx.rotate(totalRollRad);
-  // 3D yaw perspective skew + flip
-  const flipSign = state.adjust.flipH ? -1 : 1;
-  targetCtx.transform(yawCompressX * flipSign, yawSkewY, 0, 1, 0, 0);
-
-  // Subtle soft contact shadow right underneath the hairline for grounded realism
-  targetCtx.shadowColor = 'rgba(20, 16, 12, 0.22)';
-  targetCtx.shadowBlur = Math.max(6, faceW * 0.035);
-  targetCtx.shadowOffsetY = Math.max(2, faceW * 0.012);
-
-  targetCtx.drawImage(
-    hairCanvas,
-    -drawW * 0.5 - pivotLocalX * (state.adjust.flipH ? -1 : 1),
-    -drawH * 0.5 - pivotLocalY,
-    drawW,
-    drawH
-  );
-  targetCtx.restore();
+function scoreStylesForShape(shapeKey, preferredGender = null) {
+  const analysis = state.analysis || { shape: shapeKey || 'oval' };
+  return runRecommendationEngine({ ...analysis, shape: shapeKey || analysis.shape }, preferredGender, state.scanFrames.length).ranked;
 }
 
 function renderCanvas() {
-  if (!state.baseImage) return;
-
-  const iw = state.baseImage.naturalWidth || state.baseImage.width || 864;
-  const ih = state.baseImage.naturalHeight || state.baseImage.height || 1152;
-
-  // Keep canvas matching portrait aspect ratio cleanly
-  const targetW = 864;
-  const targetH = Math.round((ih / iw) * targetW);
-  if (el.canvas.width !== targetW || el.canvas.height !== targetH) {
-    el.canvas.width = targetW;
-    el.canvas.height = targetH;
+  if (state.mode3d) {
+    const img = state.hairImages.get(state.selectedStyleId);
+    const processed = img ? renderer.getProcessedHairCanvas(state.selectedStyleId, img, state.overlayMeta[state.selectedStyleId], state.adjust) : null;
+    head3d.showWireframe = state.guides.mesh;
+    head3d.render(canvas, state, processed);
+    return;
   }
-  const cw = el.canvas.width;
-  const ch = el.canvas.height;
-
-  ctx.clearRect(0, 0, cw, ch);
-
-  if (state.compareMode) {
-    const splitX = cw * state.splitRatio;
-    // Draw full "Before" original portrait
-    ctx.drawImage(state.baseImage, 0, 0, cw, ch);
-    // Clip right side for "After" styled portrait
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(splitX, 0, cw - splitX, ch);
-    ctx.clip();
-    ctx.drawImage(state.baseImage, 0, 0, cw, ch);
-    drawHairOnContext(ctx, cw, ch);
-    if (state.showMesh && state.analysis?.landmarks) {
-      drawMeshOverlay(ctx, cw, ch, state.analysis.landmarks);
-    }
-    ctx.restore();
-  } else {
-    ctx.drawImage(state.baseImage, 0, 0, cw, ch);
-    drawHairOnContext(ctx, cw, ch);
-    if (state.showMesh && state.analysis?.landmarks) {
-      drawMeshOverlay(ctx, cw, ch, state.analysis.landmarks);
-    }
-  }
+  renderer.render(canvas, state);
 }
 
-function renderAnalysis() {
-  const a = state.analysis;
-  if (!a) return;
+function switchNav(name) {
+  state.activeNav = name;
+  document.querySelectorAll('.bnav-btn, .dtab').forEach((btn) => {
+    const active = btn.dataset.nav === name;
+    btn.classList.toggle('active', active);
+    if (btn.hasAttribute('aria-selected')) btn.setAttribute('aria-selected', String(active));
+  });
+  document.querySelectorAll('.tab-view').forEach((v) => {
+    const active = v.id === `view-${name}`;
+    v.hidden = !active;
+    v.classList.toggle('active', active);
+  });
+  haptic(8);
+}
 
-  const shapeInfo = FACE_SHAPES[a.shape] || FACE_SHAPES.oval;
-  el.faceShapeTitle.textContent = state.lang === 'hi' ? shapeInfo.hi : shapeInfo.en;
-  const engineMapHi = {
-    Calibrated: 'कैलिब्रेटेड',
-    'Smart Center Fit': 'स्मार्ट सेंटर फिट',
-    '3D Landmarks (478 pts)': '3D लैंडमार्क्स (478 pts)',
-  };
-  el.engineLabel.textContent = state.lang === 'hi' ? (engineMapHi[a.source] || a.source) : a.source;
-  el.metricRatio.textContent = String(a.ratio);
-  el.metricJaw.textContent = String(a.jawRatio);
-  el.metricPose.textContent = `${a.yaw}° / ${a.pitch}°`;
+function applyTheme(theme) {
+  state.theme = theme;
+  document.documentElement.setAttribute('data-theme', theme);
+  $('themeLightBtn').classList.toggle('active', theme === 'light');
+  $('themeDarkBtn').classList.toggle('active', theme === 'dark');
+  savePrefs();
+}
 
-  const ranked = scoreStylesForShape(a.shape, state.preferredGender);
-  const top = ranked[0];
-  const activeStyle = getSelectedStyle();
-  const topName = state.lang === 'hi' ? top.nameHi : top.nameEn;
-  el.bestPickBadge.textContent = state.lang === 'hi' ? `बेस्ट: ${topName}` : `Best: ${topName}`;
+function applyDensity(density) {
+  state.density = density;
+  $('galleryGrid').classList.toggle('compact', density === 'compact');
+  $('densNormBtn').classList.toggle('active', density === 'normal');
+  $('densCompactBtn').classList.toggle('active', density === 'compact');
+  savePrefs();
+}
 
-  const reasonText =
-    state.lang === 'hi'
-      ? activeStyle?.reasonHi || shapeInfo.adviceHi
-      : activeStyle?.reasonEn || shapeInfo.adviceEn;
-  el.analysisReason.textContent = reasonText;
+function savePrefs() {
+  storage.savePrefs({
+    theme: state.theme, lang: state.lang, density: state.density,
+    watermark: state.watermark, exportFormat: state.exportFormat,
+    exportScale: state.exportScale, exportQuality: state.exportQuality, tourSeen: true,
+  });
+}
+
+function applyLanguage() {
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const k = el.getAttribute('data-i18n');
+    if (I18N[state.lang]?.[k]) el.textContent = I18N[state.lang][k];
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+    const k = el.getAttribute('data-i18n-placeholder');
+    if (I18N[state.lang]?.[k]) el.setAttribute('placeholder', I18N[state.lang][k]);
+  });
+  $('langLabel').textContent = t('langToggle');
+  renderAllLists();
+  renderAnalysisPanel();
+}
+
+function syncSliders() {
+  const a = state.adjust, p = state.photo, l = state.layers;
+  const set = (id, vid, val, fmt) => { if ($(id)) $(id).value = val; if ($(vid)) $(vid).textContent = fmt(val); };
+  set('cScale', 'vScale', a.scale, (v) => `${v}%`);
+  set('cOffsetY', 'vOffsetY', a.offsetY, (v) => `${v}`);
+  set('cOffsetX', 'vOffsetX', a.offsetX, (v) => `${v}`);
+  set('cStretchX', 'vStretchX', a.stretchX, (v) => `${v}%`);
+  set('cStretchY', 'vStretchY', a.stretchY, (v) => `${v}%`);
+  set('cTilt', 'vTilt', a.tilt, (v) => `${v}°`);
+  set('cYaw', 'vYaw', a.yaw, (v) => `${v}°`);
+  set('cPitch', 'vPitch', a.pitch, (v) => `${v}°`);
+  set('cTint', 'vTint', a.tintStrength, (v) => `${v}%`);
+  set('cOmbreSplit', 'vOmbreSplit', a.ombreSplit, (v) => `${v}%`);
+  set('cOmbreStr', 'vOmbreStr', a.ombreStrength, (v) => `${v}%`);
+  set('cHOp', 'vHOp', a.opacity, (v) => `${v}%`);
+  set('cGloss', 'vGloss', a.glossSheen, (v) => `${v}%`);
+  set('cHBri', 'vHBri', a.hairBrightness, (v) => `${v}%`);
+  set('cHCon', 'vHCon', a.hairContrast, (v) => `${v}%`);
+  set('cHSat', 'vHSat', a.hairSaturation, (v) => `${v}%`);
+  set('cHue', 'vHue', a.hueShift, (v) => `${v}°`);
+  set('cShadow', 'vShadow', a.rootShadow, (v) => `${v}%`);
+  set('cSoft', 'vSoft', a.hairSoftness, (v) => `${v}%`);
+  set('cBeardScale', 'vBeardScale', l.beardScale, (v) => `${v}%`);
+  set('cBeardY', 'vBeardY', l.beardY, (v) => `${v}`);
+  set('cBeardOp', 'vBeardOp', l.beardOpacity, (v) => `${v}%`);
+  set('cEyeScale', 'vEyeScale', l.eyewearScale, (v) => `${v}%`);
+  set('cEyeY', 'vEyeY', l.eyewearY, (v) => `${v}`);
+  set('cEyeTilt', 'vEyeTilt', l.eyewearTilt, (v) => `${v}°`);
+  set('cBokeh', 'vBokeh', p.bokeh, (v) => `${v}%`);
+  set('cPBri', 'vPBri', p.brightness, (v) => `${v}%`);
+  set('cPCon', 'vPCon', p.contrast, (v) => `${v}%`);
+  set('cPWarm', 'vPWarm', p.warmth, (v) => `${v}`);
+  set('cPSat', 'vPSat', p.saturation, (v) => `${v}%`);
+  set('cPVig', 'vPVig', p.vignette, (v) => `${v}%`);
+  set('cBrushSize', 'vBrushSize', state.brushSize, (v) => `${v} px`);
+  set('cBrushSoft', 'vBrushSoft', state.brushSoft, (v) => `${v}%`);
+  set('cExpQ', 'vExpQ', state.exportQuality, (v) => `${v}%`);
+
+  $('chkOmbre').checked = a.ombreEnabled;
+  $('ombreColorPicker').value = a.tipHex;
+  $('customColorPicker').value = a.customHex;
+  $('chkBeardSync').checked = l.beardSyncHair;
+  $('btnFlip').setAttribute('aria-pressed', String(a.flipH));
+  $('btnLockHair').setAttribute('aria-pressed', String(state.lockHair));
+  $('btnMirrorPhoto').setAttribute('aria-pressed', String(p.mirror));
+  $('chkWatermark').checked = state.watermark;
+  $('expFormat').value = state.exportFormat;
+  $('expScale').value = String(state.exportScale);
+  $('tglHair').setAttribute('aria-pressed', String(l.showHair));
+  $('tglBeard').setAttribute('aria-pressed', String(l.showBeard));
+  $('tglEyewear').setAttribute('aria-pressed', String(l.showEyewear));
+  $('tglAccessory').setAttribute('aria-pressed', String(l.showAccessory));
+  Object.entries(state.guides).forEach(([k, v]) => {
+    const id = `g${k.charAt(0).toUpperCase()}${k.slice(1)}`;
+    if ($(id)) $(id).setAttribute('aria-pressed', String(v));
+  });
+  $('btnMeshQuick').setAttribute('aria-pressed', String(state.guides.mesh));
+}
+
+function syncAllUI() {
+  syncSliders();
+  renderAllLists();
+  renderAnalysisPanel();
+  renderLookbook();
+}
+
+function renderQuickStrip() {
+  const shape = state.analysis?.shape || 'oval';
+  const ranked = scoreStylesForShape(shape, state.preferredGender);
+  const strip = $('quickStrip');
+  strip.innerHTML = '';
+  ranked.forEach((s) => {
+    const thumb = `${state.overlayMeta[s.id]?.thumb || `assets/thumb-${s.id}.jpg`}?${ASSET_VER}`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `qstrip-item${s.id === state.selectedStyleId ? ' active' : ''}`;
+    btn.innerHTML = `<span class="qstrip-thumb"><img src="${thumb}" alt="${s.nameEn}" loading="lazy" /></span><span class="qstrip-name">${state.lang === 'hi' ? s.nameHi : s.nameEn}</span>`;
+    btn.addEventListener('click', () => selectStyle(s.id));
+    strip.appendChild(btn);
+  });
 }
 
 function renderGallery() {
-  const shapeKey = state.analysis?.shape || 'oval';
-  let list = scoreStylesForShape(shapeKey, state.filter === 'best' ? state.preferredGender : null);
-  const overallTopId = scoreStylesForShape(shapeKey, state.preferredGender)[0]?.id;
+  const shape = state.analysis?.shape || 'oval';
+  let list = scoreStylesForShape(shape, state.filter === 'best' ? state.preferredGender : null);
+  const topId = scoreStylesForShape(shape, state.preferredGender)[0]?.id;
 
-  if (state.filter === 'men') {
-    list = list.filter((s) => s.gender === 'men');
-  } else if (state.filter === 'women') {
-    list = list.filter((s) => s.gender === 'women');
+  if (state.filter === 'men') list = list.filter((s) => s.gender === 'men');
+  else if (state.filter === 'women') list = list.filter((s) => s.gender === 'women');
+  else if (state.filter === 'favorites') list = list.filter((s) => state.favorites.has(s.id));
+
+  if (state.lengthFilter !== 'all') list = list.filter((s) => s.length === state.lengthFilter);
+  if (state.occasionFilter !== 'all') list = list.filter((s) => s.occasions.includes(state.occasionFilter));
+  if (state.search.trim()) {
+    const q = state.search.toLowerCase();
+    list = list.filter((s) =>
+      `${s.nameEn} ${s.nameHi} ${s.descEn} ${s.texture} ${s.length} ${s.occasions.join(' ')}`.toLowerCase().includes(q)
+    );
   }
 
-  el.galleryCount.textContent = `${list.length} ${state.lang === 'hi' ? 'स्टाइल्स' : 'styles'}`;
-  el.galleryGrid.innerHTML = '';
+  if (state.sortBy === 'name') list.sort((a, b) => a.nameEn.localeCompare(b.nameEn));
+  else if (state.sortBy === 'trending') list.sort((a, b) => Number(b.trending) - Number(a.trending) || b.matchScore - a.matchScore);
 
-  list.forEach((style) => {
-    const meta = state.overlayMeta[style.id];
-    const thumbSrc = `${meta?.thumb || `assets/thumb-${style.id}.jpg`}?v=2`;
-    const isActive = style.id === state.selectedStyleId;
-    const isTop = style.id === overallTopId;
+  const grid = $('galleryGrid');
+  grid.innerHTML = '';
+  if (!list.length) {
+    grid.innerHTML = `<p class="helper-note" style="grid-column:1/-1;padding:12px 4px;">No styles match this filter.</p>`;
+    return;
+  }
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `style-card${isActive ? ' active' : ''}`;
-    btn.setAttribute('aria-pressed', String(isActive));
-    btn.innerHTML = `
+  list.forEach((s) => {
+    const thumb = `${state.overlayMeta[s.id]?.thumb || `assets/thumb-${s.id}.jpg`}?${ASSET_VER}`;
+    const isFav = state.favorites.has(s.id);
+    const card = document.createElement('div');
+    card.className = `style-card${s.id === state.selectedStyleId ? ' active' : ''}`;
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+    card.innerHTML = `
       <div class="style-thumb-wrap">
-        <img src="${thumbSrc}" alt="${style.nameEn}" loading="lazy" />
-        ${isTop ? `<span class="top-pick-tag">${t('topPick')}</span>` : ''}
-        <span class="match-badge">${style.matchScore}%</span>
+        <img src="${thumb}" alt="${s.nameEn}" loading="lazy" />
+        ${s.id === topId ? `<span class="top-pick-tag">${t('topPick')}</span>` : (s.trending ? '<span class="top-pick-tag">Trending</span>' : '')}
+        <span class="match-badge">${s.matchScore}%</span>
+        <button type="button" class="fav-star-btn${isFav ? ' lit' : ''}" aria-label="Favorite">${isFav ? '★' : '☆'}</button>
       </div>
       <div class="style-meta">
-        <h3>${state.lang === 'hi' ? style.nameHi : style.nameEn}</h3>
-        <p>${state.lang === 'hi' ? style.descHi : style.descEn}</p>
+        <h3>${state.lang === 'hi' ? s.nameHi : s.nameEn}</h3>
+        <p>${state.lang === 'hi' ? s.descHi : s.descEn}</p>
+        <div class="tag-row"><span class="meta-tag">${s.length}</span><span class="meta-tag">${s.salonTime}</span></div>
       </div>
     `;
-    btn.addEventListener('click', () => selectStyle(style.id));
-    el.galleryGrid.appendChild(btn);
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.fav-star-btn')) {
+        e.stopPropagation();
+        if (state.favorites.has(s.id)) state.favorites.delete(s.id);
+        else state.favorites.add(s.id);
+        storage.saveFavorites(state.favorites);
+        haptic(10);
+        renderGallery();
+        return;
+      }
+      selectStyle(s.id);
+    });
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectStyle(s.id); }
+    });
+    grid.appendChild(card);
+  });
+}
+
+function renderRecent() {
+  const sec = $('recentSection');
+  const row = $('recentRow');
+  if (!state.recent.length) { sec.hidden = true; return; }
+  sec.hidden = false;
+  row.innerHTML = '';
+  state.recent.forEach((id) => {
+    const s = HAIRSTYLE_CATALOG.find((x) => x.id === id);
+    if (!s) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pill-card${id === state.selectedStyleId ? ' active' : ''}`;
+    btn.textContent = state.lang === 'hi' ? s.nameHi : s.nameEn;
+    btn.addEventListener('click', () => selectStyle(id));
+    row.appendChild(btn);
+  });
+}
+
+function renderLookPresets() {
+  const grid = $('lookPresetGrid');
+  grid.innerHTML = '';
+  LOOK_PRESETS.forEach((p) => {
+    const st = HAIRSTYLE_CATALOG.find((s) => s.id === p.styleId);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'preset-btn';
+    btn.innerHTML = `<strong>${state.lang === 'hi' ? p.nameHi : p.nameEn}</strong><span>${st ? (state.lang === 'hi' ? st.nameHi : st.nameEn) : ''}</span>`;
+    btn.addEventListener('click', () => applyLookPreset(p));
+    grid.appendChild(btn);
   });
 }
 
 function renderSwatches() {
-  el.swatchRow.innerHTML = '';
-  COLOR_SHADES.forEach((shade) => {
+  const grid = $('swatchGrid');
+  grid.innerHTML = '';
+  COLOR_SHADES.forEach((c) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `swatch${state.adjust.shadeId === shade.id ? ' active' : ''}`;
-    btn.innerHTML = `
-      <span class="swatch-dot" style="background:${shade.hex}"></span>
-      <span>${state.lang === 'hi' ? shade.labelHi : shade.labelEn}</span>
-    `;
+    btn.className = `swatch${state.adjust.shadeId === c.id ? ' active' : ''}`;
+    btn.innerHTML = `<span class="swatch-dot" style="background:${c.hex}"></span><span>${state.lang === 'hi' ? c.labelHi : c.labelEn}</span>`;
     btn.addEventListener('click', () => {
-      state.adjust.shadeId = shade.id;
-      state.adjust.tintStrength = shade.defaultIntensity;
-      syncSlidersFromState();
+      pushHistory();
+      state.adjust.shadeId = c.id;
+      state.adjust.tintStrength = c.intensity;
+      syncSliders();
       renderSwatches();
       renderCanvas();
     });
-    el.swatchRow.appendChild(btn);
+    grid.appendChild(btn);
   });
 }
 
-function selectStyle(styleId, announce = false) {
+function renderSimplePillRow(containerId, items, activeId, onPick, labelFn) {
+  const el = $(containerId);
+  el.innerHTML = '';
+  items.forEach((item) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pill-card${item.id === activeId ? ' active' : ''}`;
+    btn.textContent = labelFn(item);
+    btn.addEventListener('click', () => onPick(item));
+    el.appendChild(btn);
+  });
+}
+
+function renderAllLists() {
+  renderQuickStrip();
+  renderGallery();
+  renderRecent();
+  renderLookPresets();
+  renderSwatches();
+  renderSimplePillRow('ombreRow', OMBRE_PRESETS, '', (p) => {
+    pushHistory();
+    state.adjust.ombreEnabled = p.id !== 'none';
+    state.adjust.tipHex = p.tipHex;
+    state.adjust.ombreSplit = p.split;
+    state.adjust.ombreStrength = p.strength;
+    syncSliders();
+    renderCanvas();
+  }, (p) => state.lang === 'hi' ? p.nameHi : p.nameEn);
+
+  renderSimplePillRow('beardRow', BEARD_STYLES, state.layers.beardId, (b) => {
+    pushHistory();
+    state.layers.beardId = b.id;
+    state.layers.showBeard = true;
+    renderAllLists();
+    renderCanvas();
+  }, (b) => state.lang === 'hi' ? b.nameHi : b.nameEn);
+
+  renderSimplePillRow('eyewearRow', EYEWEAR_STYLES, state.layers.eyewearId, (g) => {
+    pushHistory();
+    state.layers.eyewearId = g.id;
+    state.layers.showEyewear = true;
+    renderAllLists();
+    renderCanvas();
+  }, (g) => state.lang === 'hi' ? g.nameHi : g.nameEn);
+
+  renderSimplePillRow('lensTintRow', LENS_TINTS, state.layers.lensTint, (l) => {
+    state.layers.lensTint = l.id;
+    renderAllLists();
+    renderCanvas();
+  }, (l) => state.lang === 'hi' ? l.labelHi : l.labelEn);
+
+  renderSimplePillRow('accessoryRow', ACCESSORIES, state.layers.accessoryId, (a) => {
+    pushHistory();
+    state.layers.accessoryId = a.id;
+    state.layers.showAccessory = true;
+    renderAllLists();
+    renderCanvas();
+  }, (a) => state.lang === 'hi' ? a.nameHi : a.nameEn);
+
+  renderSimplePillRow('photoFilterRow', PHOTO_FILTERS, state.photo.filterId, (f) => {
+    pushHistory();
+    state.photo.filterId = f.id;
+    Object.assign(state.photo, f.vals);
+    syncSliders();
+    renderAllLists();
+    renderCanvas();
+  }, (f) => state.lang === 'hi' ? f.nameHi : f.nameEn);
+}
+
+function renderAnalysisPanel() {
+  const a = state.analysis;
+  if (!a) return;
+  const info = FACE_SHAPES[a.shape] || FACE_SHAPES.oval;
+  const st = getActiveStyle();
+
+  $('aFaceShape').textContent = state.lang === 'hi' ? info.hi : info.en;
+  $('aEngine').textContent = a.source;
+  $('aAdvice').textContent = state.lang === 'hi' ? (st.reasonHi || info.adviceHi) : (st.reasonEn || info.adviceEn);
+  $('aGolden').textContent = `${a.goldenScore}%`;
+  $('aSym').textContent = `${a.symmetry}%`;
+  $('aRatio').textContent = String(a.ratio);
+  $('aJaw').textContent = String(a.jawRatio);
+  $('aUndertone').textContent = a.undertone;
+  $('aSkinDepth').textContent = a.skinDepth;
+  $('detSkinDot').style.background = a.skinHex || '#c69a7c';
+  $('detSkinTxt').textContent = `Skin ${a.skinHex || ''}`;
+  $('detHairDot').style.background = a.naturalHairHex || '#1e1916';
+  $('detHairTxt').textContent = `Hair ${a.naturalHairHex || ''}`;
+
+  const u = a.thirds?.upper ?? 33, m = a.thirds?.mid ?? 34, l = a.thirds?.lower ?? 33;
+  $('tUpper').style.width = `${u}%`; $('tUpper').textContent = `${u}%`;
+  $('tMid').style.width = `${m}%`; $('tMid').textContent = `${m}%`;
+  $('tLower').style.width = `${l}%`; $('tLower').textContent = `${l}%`;
+
+  const q = a.quality || { lighting: 90, framing: 90, sharpness: 90, contrast: 90, overall: 90 };
+  $('qOverall').textContent = `${q.overall}/100`;
+  $('qbLight').style.width = `${q.lighting}%`; $('qvLight').textContent = String(q.lighting);
+  $('qbFrame').style.width = `${q.framing}%`; $('qvFrame').textContent = String(q.framing);
+  $('qbSharp').style.width = `${q.sharpness}%`; $('qvSharp').textContent = String(q.sharpness);
+  $('qbCon').style.width = `${q.contrast}%`; $('qvCon').textContent = String(q.contrast);
+
+  $('barberBriefText').textContent = state.lang === 'hi' ? st.barberHi : st.barberEn;
+  $('aAvoidText').textContent = state.lang === 'hi' ? info.avoidHi : info.avoidEn;
+
+  // Render Multi-Factor Compatibility Chart
+  const rec = runRecommendationEngine(a, state.preferredGender, state.scanFrames.length);
+  $('recGoalBadge').textContent = `${rec.scanConfidence}% Conf.`;
+  $('recGoalText').textContent = state.lang === 'hi' ? rec.chart.goalHi : rec.chart.goalEn;
+  const chartList = $('matchChartList');
+  if (chartList) {
+    chartList.innerHTML = '';
+    rec.ranked.slice(0, 6).forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = `chart-row${idx === 0 ? ' top' : ''}`;
+      const nm = state.lang === 'hi' ? item.nameHi : item.nameEn;
+      row.innerHTML = `<span>${nm}</span><div><i style="width:${item.matchScore}%"></i></div><b>${item.matchScore}%</b>`;
+      row.style.cursor = 'pointer';
+      row.addEventListener('click', () => selectStyle(item.id));
+      chartList.appendChild(row);
+    });
+  }
+  const colorRow = $('recColorRow');
+  if (colorRow) {
+    colorRow.innerHTML = '';
+    rec.idealShades.forEach((sh) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'det-chip';
+      btn.style.cursor = 'pointer';
+      btn.innerHTML = `<span class="det-dot" style="background:${sh.hex}"></span><span>${state.lang === 'hi' ? sh.labelHi : sh.labelEn}</span>`;
+      btn.addEventListener('click', () => {
+        pushHistory();
+        state.adjust.shadeId = sh.id;
+        state.adjust.tintStrength = sh.intensity;
+        syncSliders(); renderSwatches(); renderCanvas();
+      });
+      colorRow.appendChild(btn);
+    });
+  }
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderLookbook() {
+  const list = $('lookbookList');
+  $('lookbookCount').textContent = `${state.lookbook.length} saved`;
+  if (!state.lookbook.length) {
+    list.innerHTML = `<p class="helper-note">${t('noSavedYet')}</p>`;
+    return;
+  }
+  list.innerHTML = '';
+  state.lookbook.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'saved-item';
+    const stars = '★'.repeat(Math.max(1, Math.min(5, item.rating || 5)));
+    const safeName = escapeHtml(item.name);
+    const safeStyle = escapeHtml(item.styleName);
+    const safeNotes = escapeHtml(item.notes);
+    row.innerHTML = `
+      <img src="${escapeHtml(item.thumb)}" alt="${safeName}" />
+      <div>
+        <strong>${safeName}</strong>
+        <small>${stars} · ${safeStyle}</small>
+        ${safeNotes ? `<small>${safeNotes}</small>` : ''}
+      </div>
+      <div class="saved-actions">
+        <button type="button" class="mini-chip" data-act="load">Load</button>
+        <button type="button" class="link-btn" data-act="del">Delete</button>
+      </div>
+    `;
+    row.querySelector('[data-act="load"]').addEventListener('click', () => {
+      pushHistory();
+      applySnapshot(item.snapshot);
+      showToast(`Loaded "${item.name}"`);
+    });
+    row.querySelector('[data-act="del"]').addEventListener('click', () => {
+      state.lookbook = state.lookbook.filter((x) => x.id !== item.id);
+      storage.saveLookbook(state.lookbook);
+      renderLookbook();
+    });
+    list.appendChild(row);
+  });
+}
+
+function selectStyle(styleId) {
+  if (state.selectedStyleId === styleId) return;
+  pushHistory();
   state.selectedStyleId = styleId;
-  // Reset positional nudges slightly so the new style lands cleanly on the hairline
   state.adjust.offsetX = 0;
   state.adjust.offsetY = 0;
   state.adjust.scale = 100;
+  state.adjust.stretchX = 100;
+  state.adjust.stretchY = 100;
   state.adjust.tilt = 0;
-  syncSlidersFromState();
-  renderAnalysis();
+  state.recent = storage.pushRecent(styleId);
+  renderer.resetMask();
+  syncSliders();
+  renderQuickStrip();
   renderGallery();
+  renderRecent();
+  renderAnalysisPanel();
   renderCanvas();
-
-  const style = getSelectedStyle();
-  if (style) {
-    const name = state.lang === 'hi' ? style.nameHi : style.nameEn;
-    setStatus(`${t('readyPrefix')} ${name}`, true);
-    if (announce) showToast(`${name} applied`);
-  }
+  const s = getActiveStyle();
+  setStatus(state.lang === 'hi' ? s.nameHi : s.nameEn);
+  haptic(10);
 }
 
-async function setPortraitAndAnalyze(imgEl, { demoKey = null, preferredGender = null, keepScan = false } = {}) {
+function applyLookPreset(preset) {
+  pushHistory();
+  state.selectedStyleId = preset.styleId;
+  state.adjust.shadeId = preset.shadeId || 'natural';
+  state.adjust.tintStrength = preset.tint ?? 0;
+  if (preset.ombreId) {
+    const om = OMBRE_PRESETS.find((o) => o.id === preset.ombreId);
+    if (om) {
+      state.adjust.ombreEnabled = true;
+      state.adjust.tipHex = om.tipHex;
+      state.adjust.ombreSplit = om.split;
+      state.adjust.ombreStrength = om.strength;
+    }
+  } else {
+    state.adjust.ombreEnabled = false;
+  }
+  state.layers.beardId = preset.beardId || 'none';
+  state.layers.eyewearId = preset.eyewearId || 'none';
+  state.layers.accessoryId = preset.accessoryId || 'none';
+  const pf = PHOTO_FILTERS.find((f) => f.id === preset.filterId) || PHOTO_FILTERS[0];
+  state.photo.filterId = pf.id;
+  Object.assign(state.photo, pf.vals);
+  renderer.resetMask();
+  syncAllUI();
+  renderCanvas();
+  showToast(`${state.lang === 'hi' ? preset.nameHi : preset.nameEn} applied!`);
+  haptic(15);
+}
+
+function setCompareMode(mode) {
+  state.compareMode = mode;
+  document.querySelectorAll('[data-cmp]').forEach((b) => b.classList.toggle('active', b.dataset.cmp === mode));
+  const isSplit = mode === 'split-h' || mode === 'split-v';
+  $('splitDivider').hidden = !isSplit;
+  $('splitDivider').classList.toggle('vertical', mode === 'split-v');
+  $('statusBadge').hidden = mode === 'quad' || mode === 'side-by-side';
+  $('btnCompareCycle').setAttribute('aria-pressed', String(mode !== 'single'));
+  if (isSplit) {
+    $('splitDivider').style.left = mode === 'split-h' ? `${state.splitRatio * 100}%` : '0';
+    $('splitDivider').style.top = mode === 'split-v' ? `${state.splitRatio * 100}%` : '0';
+  }
+  renderCanvas();
+}
+
+async function analyzeAndApply(imgEl, { demoKey = null, preferredGender = null } = {}) {
+  showStageError('');
   state.baseImage = imgEl;
   state.demoKey = demoKey;
   if (preferredGender) state.preferredGender = preferredGender;
-  if (!keepScan) clearScanFrames();
+  renderer.resetMask();
+  clearScan();
 
-  el.demoManBtn.classList.toggle('active', demoKey === 'man');
-  el.demoWomanBtn.classList.toggle('active', demoKey === 'woman');
+  $('demoManBtn').classList.toggle('active', demoKey === 'man');
+  $('demoWomanBtn').classList.toggle('active', demoKey === 'woman');
 
-  setStatus(t('analyzing'), false);
-  // First draw portrait immediately so UX feels instant
-  state.analysis = await analyzeFaceImage(imgEl, demoKey);
+  state.analysis = analyzeFaceOffline(imgEl, demoKey);
   state.adjust.yaw = state.analysis.yaw || 0;
+  state.adjust.pitch = state.analysis.pitch || 0;
 
-  // Auto-select the #1 best hairstyle for the detected face shape
   const ranked = scoreStylesForShape(state.analysis.shape, state.preferredGender);
   state.selectedStyleId = ranked[0].id;
-  resetAdjustments(true);
-  renderAnalysis();
-  renderGallery();
-  renderCanvas();
+  state.quadSlots = ranked.slice(0, 4).map((r) => r.id);
+  state.adjust.offsetX = 0; state.adjust.offsetY = 0; state.adjust.scale = 100; state.adjust.tilt = 0;
+  state.adjust.stretchX = 100; state.adjust.stretchY = 100;
 
-  const style = getSelectedStyle();
-  setStatus(`${t('readyPrefix')} ${state.lang === 'hi' ? style.nameHi : style.nameEn}`, true);
+  syncAllUI();
+  renderCanvas();
+  const s = getActiveStyle();
+  setStatus(`${state.lang === 'hi' ? s.nameHi : s.nameEn} · ${FACE_SHAPES[state.analysis.shape].en.split(' ')[0]}`);
 }
 
 async function loadDemo(key) {
-  const src = key === 'woman' ? 'assets/sample-woman.jpg' : 'assets/sample-man.jpg';
-  const img = await loadImage(src);
-  await setPortraitAndAnalyze(img, { demoKey: key, preferredGender: key === 'woman' ? 'women' : 'men' });
+  const src = key === 'woman' ? `assets/sample-woman.jpg?${ASSET_VER}` : `assets/sample-man.jpg?${ASSET_VER}`;
+  try {
+    const img = await loadImage(src);
+    await analyzeAndApply(img, { demoKey: key, preferredGender: key === 'woman' ? 'women' : 'men' });
+  } catch {
+    showStageError(`Could not load sample "${key}" portrait right now. You can upload your own photo anytime.`);
+    showToast('Sample image unavailable — try uploading your photo.');
+  }
 }
 
-function handleUploadedImageFile(file) {
-  if (!file || !file.type.startsWith('image/')) {
-    showToast(state.lang === 'hi' ? 'कृपया सही इमेज फाइल चुनें' : 'Please select a valid image file.');
-    return;
-  }
+function handleImageFile(file) {
+  if (!file || !file.type.startsWith('image/')) { showToast('Please choose an image file.'); return; }
   const reader = new FileReader();
   reader.onload = async (ev) => {
     try {
       const img = await loadImage(ev.target.result);
-      await setPortraitAndAnalyze(img, { demoKey: null, preferredGender: null });
-      showToast(state.lang === 'hi' ? 'फोटो एनालाइज़ हो गई — बेस्ट हेयरस्टाइल लग गई!' : 'Face analyzed — best match applied!');
-    } catch {
-      showToast('Could not load that image.');
-    }
+      await analyzeAndApply(img, { demoKey: null, preferredGender: null });
+      showToast('Analyzed 100% offline — best style applied!');
+      haptic(16);
+    } catch { showToast('Could not read that image.'); }
   };
   reader.readAsDataURL(file);
 }
 
-// 3D Video Scan Frames
-function clearScanFrames() {
+// 3D Video Scan & Auto-Turntable
+function stopTurntable() {
+  if (state.turntableTimer) { clearInterval(state.turntableTimer); state.turntableTimer = null; }
+  $('btnTurntable').textContent = t('scanPlay');
+}
+function clearScan() {
+  stopTurntable();
   state.scanFrames = [];
   state.scanIndex = 0;
-  el.scanScrubber.hidden = true;
-  el.scanThumbs.innerHTML = '';
+  $('scanBar').hidden = true;
 }
-
-function applyScanFrame(index) {
-  const frame = state.scanFrames[index];
-  if (!frame) return;
-  state.scanIndex = index;
-  state.baseImage = frame.image;
-  state.analysis = frame.analysis;
-  state.adjust.yaw = frame.analysis.yaw || 0;
-  syncSlidersFromState();
-  el.scanAngleReadout.textContent = `Yaw ${frame.analysis.yaw}° · Pitch ${frame.analysis.pitch}°`;
-  el.scanFrameSlider.value = String(index);
-
-  el.scanThumbs.querySelectorAll('.scan-thumb').forEach((node, i) => {
-    node.classList.toggle('active', i === index);
-  });
-
-  renderAnalysis();
+function applyScanFrame(idx, keepConsensus = false) {
+  const f = state.scanFrames[idx];
+  if (!f) return;
+  state.scanIndex = idx;
+  state.baseImage = f.image;
+  if (!keepConsensus) {
+    state.analysis = f.analysis;
+  }
+  state.adjust.yaw = f.analysis.yaw || 0;
+  $('scanFrameSlider').value = String(idx);
+  $('scanAngleReadout').textContent = `Yaw ${f.analysis.yaw}° · Pitch ${f.analysis.pitch}°`;
+  $('scanThumbs').querySelectorAll('.scan-thumb').forEach((n, i) => n.classList.toggle('active', i === idx));
   renderCanvas();
 }
-
-function renderScanScrubber() {
-  if (!state.scanFrames.length) return;
-  el.scanScrubber.hidden = false;
-  el.scanFrameSlider.max = String(state.scanFrames.length - 1);
-  const mid = Math.floor(state.scanFrames.length / 2);
-  el.scanThumbs.innerHTML = '';
-
-  state.scanFrames.forEach((f, idx) => {
-    const thumb = document.createElement('img');
-    thumb.src = f.dataUrl;
-    thumb.alt = `Angle ${idx + 1}`;
-    thumb.className = 'scan-thumb';
-    thumb.addEventListener('click', () => applyScanFrame(idx));
-    el.scanThumbs.appendChild(thumb);
-  });
-
-  // Sort frames smoothly from left yaw to right yaw for intuitive 3D scrubbing
-  state.scanFrames.sort((a, b) => a.analysis.yaw - b.analysis.yaw);
-  el.scanThumbs.innerHTML = '';
-  state.scanFrames.forEach((f, idx) => {
-    const thumb = document.createElement('img');
-    thumb.src = f.dataUrl;
-    thumb.alt = `Yaw ${f.analysis.yaw}°`;
-    thumb.className = 'scan-thumb';
-    thumb.addEventListener('click', () => applyScanFrame(idx));
-    el.scanThumbs.appendChild(thumb);
-  });
-
-  const bestCenterIdx = state.scanFrames.reduce(
-    (best, curr, idx, arr) =>
-      Math.abs(curr.analysis.yaw) < Math.abs(arr[best].analysis.yaw) ? idx : best,
-    Math.min(mid, state.scanFrames.length - 1)
-  );
-  applyScanFrame(bestCenterIdx);
-}
-
-async function processCapturedFrames(dataUrls) {
-  setStatus(t('analyzing'), false);
+async function ingestScanFrames(urls) {
+  if (!urls || !urls.length) { showToast('No frames captured.'); return; }
   const frames = [];
-  for (const dataUrl of dataUrls) {
-    const image = await loadImage(dataUrl);
-    const analysis = await analyzeFaceImage(image, null);
-    frames.push({ dataUrl, image, analysis });
+  for (const url of urls) {
+    try {
+      const img = await loadImage(url);
+      const analysis = analyzeFaceOffline(img, null);
+      frames.push({ dataUrl: url, image: img, analysis });
+    } catch {}
   }
+  if (!frames.length) { showToast('Could not read video frames.'); return; }
+  frames.sort((a, b) => a.analysis.yaw - b.analysis.yaw);
   state.scanFrames = frames;
-  const center = frames.reduce(
-    (best, curr) => (Math.abs(curr.analysis.yaw) < Math.abs(best.analysis.yaw) ? curr : best),
-    frames[0]
-  );
-  const ranked = scoreStylesForShape(center.analysis.shape, state.preferredGender);
-  state.selectedStyleId = ranked[0].id;
-  resetAdjustments(true);
-  renderScanScrubber();
-  renderGallery();
-  showToast(
-    state.lang === 'hi'
-      ? `3D स्कैन तैयार (${frames.length} एंगल) — स्लाइडर घुमाकर देखें!`
-      : `3D scan ready (${frames.length} angles) — drag the scrubber to inspect!`
-  );
+  // Multi-frame consensus face profile (stable faceWidth + shape vote across all angles!)
+  const consensus = aggregateScanProfiles(frames);
+  if (consensus) {
+    state.analysis = consensus;
+    const rec = runRecommendationEngine(consensus, state.preferredGender, frames.length);
+    state.selectedStyleId = rec.bestPick.id;
+  }
+  $('scanBar').hidden = false;
+  $('scanFrameSlider').max = String(frames.length - 1);
+  const strip = $('scanThumbs');
+  strip.innerHTML = '';
+  frames.forEach((f, i) => {
+    const im = document.createElement('img');
+    im.src = f.dataUrl; im.className = 'scan-thumb'; im.alt = `Angle ${i + 1}`;
+    im.addEventListener('click', () => applyScanFrame(i));
+    strip.appendChild(im);
+  });
+  const mid = frames.reduce((b, c, i, a) => Math.abs(c.analysis.yaw) < Math.abs(a[b].analysis.yaw) ? i : b, 0);
+  applyScanFrame(mid, true);
+  // Switch into interactive 3D rotatable head model right after scan!
+  state.mode3d = true;
+  $('btn3dModel').setAttribute('aria-pressed', 'true');
+  head3d.reset();
+  renderAllLists();
+  renderAnalysisPanel();
+  renderCanvas();
+  showToast(`3D Model ready (${frames.length} angles) — drag to rotate!`);
 }
 
-// Camera Modal Helpers
-function stopStream(stream) {
-  if (!stream) return;
-  stream.getTracks().forEach((track) => track.stop());
-}
-
-async function openCameraModal() {
-  el.cameraModal.hidden = false;
-  el.cameraError.hidden = true;
-  el.cameraCountdown.hidden = true;
-
+function stopStream(stream) { stream?.getTracks().forEach((tr) => tr.stop()); }
+async function openCamera() {
+  $('cameraModal').hidden = false;
+  $('cameraError').hidden = true;
   if (!navigator.mediaDevices?.getUserMedia) {
-    el.cameraError.hidden = false;
-    el.cameraError.textContent = 'Camera access is not supported in this browser. Please upload a photo instead.';
+    $('cameraError').hidden = false;
+    $('cameraError').textContent = 'Camera unavailable in this browser. Upload a photo instead.';
     return;
   }
-
   try {
+    stopStream(state.cameraStream);
     state.cameraStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 1280 } },
+      video: { facingMode: state.cameraFacing, width: { ideal: 960 }, height: { ideal: 1280 } },
       audio: false,
     });
-    el.cameraVideo.srcObject = state.cameraStream;
-  } catch (err) {
-    el.cameraError.hidden = false;
-    el.cameraError.textContent = `Camera permission blocked or unavailable (${err.name}). You can upload a photo directly.`;
+    $('cameraVideo').srcObject = state.cameraStream;
+    $('cameraVideo').style.transform = state.cameraFacing === 'user' ? 'scaleX(-1)' : 'none';
+  } catch (e) {
+    $('cameraError').hidden = false;
+    $('cameraError').textContent = `Camera permission blocked (${e.name}). Upload a photo instead.`;
   }
 }
-
-function closeCameraModal() {
-  el.cameraModal.hidden = true;
+function snapVideoFrame(video) {
+  const vw = video.videoWidth || 720, vh = video.videoHeight || 960;
+  const off = document.createElement('canvas');
+  off.width = vw; off.height = vh;
+  const cx = off.getContext('2d');
+  if (state.cameraFacing === 'user') { cx.translate(vw, 0); cx.scale(-1, 1); }
+  cx.drawImage(video, 0, 0, vw, vh);
+  return off.toDataURL('image/jpeg', 0.9);
+}
+async function captureCameraPhoto() {
+  if (!state.cameraStream || !$('cameraVideo').videoWidth) return;
+  $('camFlash').hidden = false;
+  setTimeout(() => { $('camFlash').hidden = true; }, 120);
+  const url = snapVideoFrame($('cameraVideo'));
+  $('cameraModal').hidden = true;
   stopStream(state.cameraStream);
   state.cameraStream = null;
+  await analyzeAndApply(await loadImage(url), { demoKey: null });
+  showToast('Captured offline — best hairstyle applied!');
 }
 
-function captureFromVideoElement(videoEl) {
-  const vw = videoEl.videoWidth || 720;
-  const vh = videoEl.videoHeight || 960;
-  const snap = document.createElement('canvas');
-  snap.width = vw;
-  snap.height = vh;
-  const sctx = snap.getContext('2d');
-  // Mirror horizontally to match preview orientation
-  sctx.translate(vw, 0);
-  sctx.scale(-1, 1);
-  sctx.drawImage(videoEl, 0, 0, vw, vh);
-  return snap.toDataURL('image/jpeg', 0.9);
-}
-
-async function snapLivePhoto() {
-  if (!state.cameraStream || !el.cameraVideo.videoWidth) {
-    showToast('Camera is not ready yet.');
-    return;
-  }
-  const dataUrl = captureFromVideoElement(el.cameraVideo);
-  closeCameraModal();
-  const img = await loadImage(dataUrl);
-  await setPortraitAndAnalyze(img, { demoKey: null, preferredGender: null });
-  showToast(state.lang === 'hi' ? 'फोटो कैप्चर हुई — बेस्ट स्टाइल लग गई!' : 'Photo captured — best hairstyle applied!');
-}
-
-function snapWithCountdown() {
-  if (!state.cameraStream) return;
-  let count = 3;
-  el.cameraCountdown.hidden = false;
-  el.cameraCountdown.textContent = String(count);
-  const timer = setInterval(() => {
-    count -= 1;
-    if (count <= 0) {
-      clearInterval(timer);
-      el.cameraCountdown.hidden = true;
-      snapLivePhoto();
-    } else {
-      el.cameraCountdown.textContent = String(count);
-    }
-  }, 900);
-}
-
-// 3D Video Scan Modal
 async function openScanModal() {
-  el.scanModal.hidden = false;
-  el.scanError.hidden = true;
-  el.scanProgress.hidden = true;
-  el.scanProgressBar.style.width = '0%';
-  el.scanGuide.classList.remove('recording');
-  el.scanPromptPill.textContent = t('scanReadyCue');
-
+  $('scanModal').hidden = false;
+  $('scanError').hidden = true;
+  $('scanProgress').hidden = true;
+  $('scanProgressBar').style.width = '0%';
   if (!navigator.mediaDevices?.getUserMedia) {
-    el.scanError.hidden = false;
-    el.scanError.textContent = 'Camera is unavailable here. Use "Upload Short Video" below to create a 3D preview!';
+    $('scanError').hidden = false;
+    $('scanError').textContent = 'Camera unavailable — tap Upload Video below to create an offline 3D preview!';
     return;
   }
-
   try {
-    state.scanStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 960 } },
-      audio: false,
-    });
-    el.scanVideo.srcObject = state.scanStream;
-  } catch (err) {
-    el.scanError.hidden = false;
-    el.scanError.textContent = `Camera unavailable (${err.name}). You can still upload a short video clip below!`;
+    state.scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+    $('scanVideo').srcObject = state.scanStream;
+  } catch (e) {
+    $('scanError').hidden = false;
+    $('scanError').textContent = `Camera unavailable (${e.name}). You can upload a short clip below.`;
   }
 }
-
-function closeScanModal() {
-  el.scanModal.hidden = true;
-  stopStream(state.scanStream);
-  state.scanStream = null;
-}
-
-function runGuidedVideoScan() {
-  if (!state.scanStream || !el.scanVideo.videoWidth) {
-    showToast('Camera not ready — try uploading a short clip instead.');
-    return;
-  }
-
-  el.btnStartScan.disabled = true;
-  el.scanProgress.hidden = false;
-  el.scanGuide.classList.add('recording');
-
-  const durationMs = 4000;
-  const totalFrames = 7;
-  const stepMs = durationMs / (totalFrames - 1);
-  const captured = [];
-  const start = performance.now();
-
-  const updateCue = (elapsed) => {
-    const frac = elapsed / durationMs;
-    if (frac < 0.25) el.scanPromptPill.textContent = state.lang === 'hi' ? '1/3 सामने देखें' : '1/3 Look straight ahead';
-    else if (frac < 0.62) el.scanPromptPill.textContent = state.lang === 'hi' ? '2/3 धीरे से बाएँ घूमें' : '2/3 Slowly turn left';
-    else el.scanPromptPill.textContent = state.lang === 'hi' ? '3/3 धीरे से दाएँ घूमें' : '3/3 Slowly turn right';
-  };
-
-  let nextCaptureAt = 0;
+function runTimedScan(durationMs = 10000) {
+  if (!state.scanStream || !$('scanVideo').videoWidth) return;
+  $('scanProgress').hidden = false;
+  $('scanGuide').classList.add('recording');
+  const count = durationMs >= 14000 ? 20 : durationMs >= 9000 ? 15 : 10;
+  const step = durationMs / (count - 1);
+  const shots = [];
+  const t0 = performance.now();
+  let next = 0;
   const tick = async () => {
-    const elapsed = performance.now() - start;
-    const pct = Math.min(100, (elapsed / durationMs) * 100);
-    el.scanProgressBar.style.width = `${pct}%`;
-    updateCue(elapsed);
-
-    if (elapsed >= nextCaptureAt && captured.length < totalFrames) {
-      captured.push(captureFromVideoElement(el.scanVideo));
-      nextCaptureAt += stepMs;
-    }
-
-    if (elapsed < durationMs) {
-      requestAnimationFrame(tick);
-    } else {
-      el.btnStartScan.disabled = false;
-      closeScanModal();
-      await processCapturedFrames(captured);
+    const elap = performance.now() - t0;
+    $('scanProgressBar').style.width = `${Math.min(100, (elap / durationMs) * 100)}%`;
+    const f = elap / durationMs;
+    const rem = Math.max(0, Math.ceil((durationMs - elap) / 1000));
+    if (f < 0.20) $('scanCue').textContent = `1/5 Look Straight (${rem}s)`;
+    else if (f < 0.44) $('scanCue').textContent = `2/5 Turn LEFT Slowly (${rem}s)`;
+    else if (f < 0.68) $('scanCue').textContent = `3/5 Turn RIGHT Slowly (${rem}s)`;
+    else if (f < 0.84) $('scanCue').textContent = `4/5 Tilt Slightly UP (${rem}s)`;
+    else $('scanCue').textContent = `5/5 Tilt DOWN & Center (${rem}s)`;
+    if (elap >= next && shots.length < count) { shots.push(snapVideoFrame($('scanVideo'))); next += step; }
+    if (elap < durationMs) requestAnimationFrame(tick);
+    else {
+      $('scanGuide').classList.remove('recording');
+      $('scanModal').hidden = true;
+      stopStream(state.scanStream); state.scanStream = null;
+      await ingestScanFrames(shots);
     }
   };
   requestAnimationFrame(tick);
 }
-
-async function handleUploadedVideo(file) {
-  if (!file || !file.type.startsWith('video/')) {
-    showToast('Please select a valid video file.');
-    return;
-  }
-  closeScanModal();
+async function handleVideoUpload(file) {
+  if (!file || !file.type.startsWith('video/')) return;
+  $('scanModal').hidden = true; stopStream(state.scanStream); state.scanStream = null;
   const url = URL.createObjectURL(file);
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.src = url;
-
-  await new Promise((resolve, reject) => {
-    video.onloadedmetadata = resolve;
-    video.onerror = reject;
-  });
-
-  const dur = Math.min(video.duration || 3, 12);
-  const count = 7;
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.src = url;
+  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = rej; });
+  const dur = Math.min(v.duration || 4, 12);
   const urls = [];
   const off = document.createElement('canvas');
-  off.width = video.videoWidth || 720;
-  off.height = video.videoHeight || 960;
-  const octx = off.getContext('2d');
-
-  for (let i = 0; i < count; i++) {
-    const time = Math.min(dur - 0.05, (i / (count - 1)) * dur);
-    video.currentTime = Math.max(0, time);
-    await new Promise((r) => {
-      video.onseeked = r;
-    });
-    octx.drawImage(video, 0, 0, off.width, off.height);
+  off.width = v.videoWidth || 720; off.height = v.videoHeight || 960;
+  const cx = off.getContext('2d');
+  for (let i = 0; i < 7; i++) {
+    v.currentTime = Math.min(dur - 0.05, (i / 6) * dur);
+    await new Promise((r) => { v.onseeked = r; });
+    cx.drawImage(v, 0, 0, off.width, off.height);
     urls.push(off.toDataURL('image/jpeg', 0.88));
   }
-
   URL.revokeObjectURL(url);
-  await processCapturedFrames(urls);
+  await ingestScanFrames(urls);
 }
 
-function downloadCurrentLook() {
-  if (!state.baseImage) return;
-  const prevCompare = state.compareMode;
-  const prevMesh = state.showMesh;
-  state.compareMode = false;
-  state.showMesh = false;
-  renderCanvas();
-
+function downloadDataUrl(url, filename) {
   const a = document.createElement('a');
-  a.download = `dressing-sense-${state.selectedStyleId}.png`;
-  a.href = el.canvas.toDataURL('image/png');
-  a.click();
+  a.href = url; a.download = filename; a.click();
+}
+function exportLook() {
+  const { dataUrl } = renderer.exportImage(state, {
+    format: state.exportFormat, scale: state.exportScale, quality: state.exportQuality, watermark: state.watermark,
+  });
+  downloadDataUrl(dataUrl, `dressing-sense-${state.selectedStyleId}.${state.exportFormat}`);
+  showToast(`Saved ${state.exportFormat.toUpperCase()} (${state.exportScale}×)`);
+}
 
-  state.compareMode = prevCompare;
-  state.showMesh = prevMesh;
-  renderCanvas();
-  showToast(state.lang === 'hi' ? 'लुक डाउनलोड हो गया!' : 'Look saved as PNG!');
+function buildCommands() {
+  const cmds = [
+    { label: 'Upload Photo (Offline)', hint: 'Input', run: () => $('photoInput').click() },
+    { label: 'Open Live Camera', hint: 'Input', run: openCamera },
+    { label: 'Open 3D Video Scan', hint: 'Input', run: openScanModal },
+    { label: 'Auto Best Match Hairstyle', hint: 'Action', run: () => { const top = scoreStylesForShape(state.analysis?.shape || 'oval', state.preferredGender)[0]; if (top) selectStyle(top.id); } },
+    { label: 'Toggle Light / Dark Theme', hint: 'View', run: () => applyTheme(state.theme === 'dark' ? 'light' : 'dark') },
+    { label: 'Toggle EN / हिंग्लिश', hint: 'Lang', run: () => { state.lang = state.lang === 'en' ? 'hi' : 'en'; applyLanguage(); savePrefs(); } },
+    { label: 'Toggle 2×2 Quad Comparison', hint: 'Compare', run: () => { setCompareMode('quad'); switchNav('saved'); } },
+    { label: 'Toggle 3D Face Mesh', hint: 'Guide', run: () => { state.guides.mesh = !state.guides.mesh; syncSliders(); renderCanvas(); } },
+    { label: 'Toggle Golden Ratio Grid', hint: 'Guide', run: () => { state.guides.golden = !state.guides.golden; syncSliders(); renderCanvas(); } },
+    { label: 'Open Eraser Brush', hint: 'Tool', run: () => { switchNav('studio'); activateSubtab('brush'); setBrush(true); } },
+    { label: 'Export Before/After Collage', hint: 'Export', run: () => downloadDataUrl(renderer.exportCollage(state), 'dressing-sense-collage.png') },
+    { label: 'Download Barber Brief Card', hint: 'Export', run: () => downloadDataUrl(renderer.exportBarberCard(state, $('barberBriefText').textContent), 'dressing-sense-brief.png') },
+    { label: 'Open Settings & Privacy', hint: 'System', run: () => { $('settingsModal').hidden = false; } },
+    { label: 'Keyboard Shortcuts', hint: 'Help', run: () => { $('keysModal').hidden = false; } },
+  ];
+  HAIRSTYLE_CATALOG.forEach((s) => cmds.push({ label: `Try: ${s.nameEn}`, hint: s.gender, run: () => selectStyle(s.id) }));
+  return cmds;
+}
+function renderCommands(q = '') {
+  const list = $('cmdList');
+  list.innerHTML = '';
+  const term = q.toLowerCase();
+  buildCommands().filter((c) => c.label.toLowerCase().includes(term)).slice(0, 18).forEach((c) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'cmd-item';
+    b.innerHTML = `<span>${c.label}</span><small>${c.hint}</small>`;
+    b.addEventListener('click', () => { $('cmdModal').hidden = true; c.run(); });
+    list.appendChild(b);
+  });
+}
+
+function activateSubtab(name) {
+  document.querySelectorAll('[data-sub]').forEach((b) => b.classList.toggle('active', b.dataset.sub === name));
+  document.querySelectorAll('.subview').forEach((v) => { v.hidden = v.id !== `sub-${name}`; });
+}
+function setBrush(active) {
+  state.brushActive = active;
+  $('btnBrushToggle').setAttribute('aria-pressed', String(active));
+  $('btnBrushToggle').textContent = active ? 'Painting ON' : 'Start Painting';
+  $('brushPill').hidden = !active;
+  $('brushPillText').textContent = state.brushMode === 'erase' ? 'Eraser Mode' : 'Restore Mode';
+  canvas.classList.toggle('painting', active);
 }
 
 function bindEvents() {
-  // Top buttons
-  el.btnUpload.addEventListener('click', () => el.photoInput.click());
-  el.photoInput.addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (file) handleUploadedImageFile(file);
-    e.target.value = '';
-  });
+  // Nav (bottom mobile + desktop tabs)
+  document.querySelectorAll('[data-nav]').forEach((btn) => btn.addEventListener('click', () => switchNav(btn.dataset.nav)));
+  document.querySelectorAll('[data-sub]').forEach((btn) => btn.addEventListener('click', () => activateSubtab(btn.dataset.sub)));
+  document.querySelectorAll('[data-csub]').forEach((btn) => btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-csub]').forEach((b) => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.csubview').forEach((v) => { v.hidden = v.id !== `csub-${btn.dataset.csub}`; });
+  }));
 
-  el.btnCamera.addEventListener('click', openCameraModal);
-  el.btnCameraCapture.addEventListener('click', snapLivePhoto);
-  el.btnCameraTimer.addEventListener('click', snapWithCountdown);
+  // Header & inputs
+  $('btnUpload').addEventListener('click', () => $('photoInput').click());
+  $('photoInput').addEventListener('change', (e) => { if (e.target.files?.[0]) handleImageFile(e.target.files[0]); e.target.value = ''; });
+  $('btnCamera').addEventListener('click', openCamera);
+  $('btnVideoScan').addEventListener('click', openScanModal);
+  $('btnUndo').addEventListener('click', () => applySnapshot(history.undo(getSnapshot())));
+  $('btnRedo').addEventListener('click', () => applySnapshot(history.redo(getSnapshot())));
+  $('btnLang').addEventListener('click', () => { state.lang = state.lang === 'en' ? 'hi' : 'en'; applyLanguage(); savePrefs(); });
+  $('btnSettings').addEventListener('click', () => { $('settingsModal').hidden = false; });
+  $('btnCmd').addEventListener('click', () => { $('cmdModal').hidden = false; renderCommands(''); $('cmdInput').focus(); });
+  $('btnQuickDownload').addEventListener('click', exportLook);
 
-  el.btnVideoScan.addEventListener('click', openScanModal);
-  el.btnStartScan.addEventListener('click', runGuidedVideoScan);
-  el.btnUploadVideo.addEventListener('click', () => el.videoUploadInput.click());
-  el.videoUploadInput.addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (file) handleUploadedVideo(file);
-    e.target.value = '';
-  });
-
-  document.querySelectorAll('[data-close]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.getAttribute('data-close');
-      if (target === 'cameraModal') closeCameraModal();
-      if (target === 'scanModal') closeScanModal();
-    });
-  });
-
-  el.btnLang.addEventListener('click', () => {
-    state.lang = state.lang === 'en' ? 'hi' : 'en';
-    applyLanguage();
-  });
-
-  el.btnDownload.addEventListener('click', downloadCurrentLook);
-
-  // Sample portrait buttons
-  el.demoManBtn.addEventListener('click', () => loadDemo('man'));
-  el.demoWomanBtn.addEventListener('click', () => loadDemo('woman'));
-
-  // Compare toggle
-  el.btnCompare.addEventListener('click', () => {
-    state.compareMode = !state.compareMode;
-    el.btnCompare.setAttribute('aria-pressed', String(state.compareMode));
-    el.splitDivider.hidden = !state.compareMode;
-    el.splitDivider.style.left = `${state.splitRatio * 100}%`;
-    renderCanvas();
-  });
-
-  // 3D Mesh toggle
-  el.btnMesh.addEventListener('click', () => {
-    state.showMesh = !state.showMesh;
-    el.btnMesh.setAttribute('aria-pressed', String(state.showMesh));
-    if (state.showMesh && !state.analysis?.landmarks) {
-      showToast(state.lang === 'hi' ? 'इस फोटो के लिए स्मार्ट सेंटर फिट इस्तेमाल हुआ है' : 'Using smart center fit (live mesh needs face landmarks).');
+  // Stage quick actions
+  $('demoManBtn').addEventListener('click', () => loadDemo('man'));
+  $('demoWomanBtn').addEventListener('click', () => loadDemo('woman'));
+  $('btn3dModel').addEventListener('click', () => {
+    state.mode3d = !state.mode3d;
+    $('btn3dModel').setAttribute('aria-pressed', String(state.mode3d));
+    if (state.mode3d) {
+      head3d.reset();
+      $('statusText').textContent = '3D Head · Drag to rotate';
+      $('canvasHint').textContent = 'Drag to rotate 3D head · Pinch to zoom · Double-tap reset';
+      showToast('3D Head Model active — drag to rotate!');
+    } else {
+      $('canvasHint').textContent = t('touchHint');
+      setStatus(state.lang === 'hi' ? getActiveStyle().nameHi : getActiveStyle().nameEn);
     }
     renderCanvas();
   });
-
-  // Auto best fit button
-  el.btnAutoFit.addEventListener('click', () => {
-    if (!state.analysis) return;
-    const ranked = scoreStylesForShape(state.analysis.shape, state.preferredGender);
-    resetAdjustments(true);
-    selectStyle(ranked[0].id, true);
+  $('btnCompareCycle').addEventListener('click', () => {
+    state.mode3d = false;
+    $('btn3dModel').setAttribute('aria-pressed', 'false');
+    const modes = ['single', 'split-h', 'side-by-side', 'quad'];
+    setCompareMode(modes[(modes.indexOf(state.compareMode) + 1) % modes.length]);
+  });
+  const peekStart = () => { state.peekOriginal = true; renderCanvas(); };
+  const peekEnd = () => { state.peekOriginal = false; renderCanvas(); };
+  $('btnPeek').addEventListener('pointerdown', peekStart);
+  $('btnPeek').addEventListener('pointerup', peekEnd);
+  $('btnPeek').addEventListener('pointerleave', peekEnd);
+  $('btnMeshQuick').addEventListener('click', () => { state.guides.mesh = !state.guides.mesh; syncSliders(); renderCanvas(); });
+  $('btnFocus').addEventListener('click', () => {
+    const on = document.body.classList.toggle('focus-mode');
+    $('btnFocus').setAttribute('aria-pressed', String(on));
   });
 
-  el.btnResetFit.addEventListener('click', () => {
-    resetAdjustments(false);
-    renderSwatches();
-    renderCanvas();
+  // Styles tab filters
+  $('styleSearch').addEventListener('input', (e) => { state.search = e.target.value; renderGallery(); });
+  document.querySelectorAll('.filter-pill').forEach((btn) => btn.addEventListener('click', () => {
+    document.querySelectorAll('.filter-pill').forEach((b) => b.classList.toggle('active', b === btn));
+    state.filter = btn.dataset.filter;
+    renderGallery();
+  }));
+  $('lengthFilter').addEventListener('change', (e) => { state.lengthFilter = e.target.value; renderGallery(); });
+  $('occasionFilter').addEventListener('change', (e) => { state.occasionFilter = e.target.value; renderGallery(); });
+  $('sortSelect').addEventListener('change', (e) => { state.sortBy = e.target.value; renderGallery(); });
+  $('btnAutoBest').addEventListener('click', () => {
+    const top = scoreStylesForShape(state.analysis?.shape || 'oval', state.preferredGender)[0];
+    if (top) selectStyle(top.id);
+    showToast('Best match applied!');
+  });
+  $('btnSurprise').addEventListener('click', () => {
+    const pick = HAIRSTYLE_CATALOG[Math.floor(Math.random() * HAIRSTYLE_CATALOG.length)];
+    selectStyle(pick.id);
+    showToast(`Surprise: ${pick.nameEn}`);
   });
 
-  // Control tabs
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach((b) => {
-        b.classList.remove('active');
-        b.setAttribute('aria-selected', 'false');
+  // Bind sliders concisely
+  const bindS = (id, vid, obj, key, fmt) => {
+    $(id).addEventListener('input', () => {
+      obj[key] = Number($(id).value);
+      $(vid).textContent = fmt(obj[key]);
+      renderCanvas();
+    });
+    $(id).addEventListener('change', () => pushHistory());
+  };
+  bindS('cScale', 'vScale', state.adjust, 'scale', (v) => `${v}%`);
+  bindS('cOffsetY', 'vOffsetY', state.adjust, 'offsetY', (v) => `${v}`);
+  bindS('cOffsetX', 'vOffsetX', state.adjust, 'offsetX', (v) => `${v}`);
+  bindS('cStretchX', 'vStretchX', state.adjust, 'stretchX', (v) => `${v}%`);
+  bindS('cStretchY', 'vStretchY', state.adjust, 'stretchY', (v) => `${v}%`);
+  bindS('cTilt', 'vTilt', state.adjust, 'tilt', (v) => `${v}°`);
+  bindS('cYaw', 'vYaw', state.adjust, 'yaw', (v) => `${v}°`);
+  bindS('cPitch', 'vPitch', state.adjust, 'pitch', (v) => `${v}°`);
+  bindS('cTint', 'vTint', state.adjust, 'tintStrength', (v) => `${v}%`);
+  bindS('cOmbreSplit', 'vOmbreSplit', state.adjust, 'ombreSplit', (v) => `${v}%`);
+  bindS('cOmbreStr', 'vOmbreStr', state.adjust, 'ombreStrength', (v) => `${v}%`);
+  bindS('cHOp', 'vHOp', state.adjust, 'opacity', (v) => `${v}%`);
+  bindS('cGloss', 'vGloss', state.adjust, 'glossSheen', (v) => `${v}%`);
+  bindS('cHBri', 'vHBri', state.adjust, 'hairBrightness', (v) => `${v}%`);
+  bindS('cHCon', 'vHCon', state.adjust, 'hairContrast', (v) => `${v}%`);
+  bindS('cHSat', 'vHSat', state.adjust, 'hairSaturation', (v) => `${v}%`);
+  bindS('cHue', 'vHue', state.adjust, 'hueShift', (v) => `${v}°`);
+  bindS('cShadow', 'vShadow', state.adjust, 'rootShadow', (v) => `${v}%`);
+  bindS('cSoft', 'vSoft', state.adjust, 'hairSoftness', (v) => `${v}%`);
+  bindS('cBeardScale', 'vBeardScale', state.layers, 'beardScale', (v) => `${v}%`);
+  bindS('cBeardY', 'vBeardY', state.layers, 'beardY', (v) => `${v}`);
+  bindS('cBeardOp', 'vBeardOp', state.layers, 'beardOpacity', (v) => `${v}%`);
+  bindS('cEyeScale', 'vEyeScale', state.layers, 'eyewearScale', (v) => `${v}%`);
+  bindS('cEyeY', 'vEyeY', state.layers, 'eyewearY', (v) => `${v}`);
+  bindS('cEyeTilt', 'vEyeTilt', state.layers, 'eyewearTilt', (v) => `${v}°`);
+  bindS('cBokeh', 'vBokeh', state.photo, 'bokeh', (v) => `${v}%`);
+  bindS('cPBri', 'vPBri', state.photo, 'brightness', (v) => `${v}%`);
+  bindS('cPCon', 'vPCon', state.photo, 'contrast', (v) => `${v}%`);
+  bindS('cPWarm', 'vPWarm', state.photo, 'warmth', (v) => `${v}`);
+  bindS('cPSat', 'vPSat', state.photo, 'saturation', (v) => `${v}%`);
+  bindS('cPVig', 'vPVig', state.photo, 'vignette', (v) => `${v}%`);
+
+  $('cBrushSize').addEventListener('input', () => { state.brushSize = Number($('cBrushSize').value); $('vBrushSize').textContent = `${state.brushSize} px`; });
+  $('cBrushSoft').addEventListener('input', () => { state.brushSoft = Number($('cBrushSoft').value); $('vBrushSoft').textContent = `${state.brushSoft}%`; });
+  $('btnBrushToggle').addEventListener('click', () => setBrush(!state.brushActive));
+  $('btnDoneBrush').addEventListener('click', () => setBrush(false));
+  $('btnModeErase').addEventListener('click', () => { state.brushMode = 'erase'; $('btnModeErase').classList.add('active'); $('btnModeRestore').classList.remove('active'); $('brushPillText').textContent = 'Eraser Mode'; });
+  $('btnModeRestore').addEventListener('click', () => { state.brushMode = 'restore'; $('btnModeRestore').classList.add('active'); $('btnModeErase').classList.remove('active'); $('brushPillText').textContent = 'Restore Mode'; });
+  $('btnClearMask').addEventListener('click', () => { renderer.resetMask(); renderCanvas(); showToast('Mask cleared'); });
+
+  $('btnFlip').addEventListener('click', () => { pushHistory(); state.adjust.flipH = !state.adjust.flipH; syncSliders(); renderCanvas(); });
+  $('btnLockHair').addEventListener('click', () => { state.lockHair = !state.lockHair; syncSliders(); showToast(state.lockHair ? 'Hair layer locked' : 'Hair layer unlocked'); });
+  $('btnResetFit').addEventListener('click', () => {
+    pushHistory();
+    Object.assign(state.adjust, { scale: 100, offsetX: 0, offsetY: 0, stretchX: 100, stretchY: 100, tilt: 0, flipH: false });
+    state.adjust.yaw = state.analysis?.yaw || 0;
+    syncSliders(); renderCanvas();
+  });
+
+  // Layers visibility
+  [['tglHair', 'showHair'], ['tglBeard', 'showBeard'], ['tglEyewear', 'showEyewear'], ['tglAccessory', 'showAccessory']].forEach(([id, k]) => {
+    $(id).addEventListener('click', () => { state.layers[k] = !state.layers[k]; syncSliders(); renderCanvas(); });
+  });
+  $('chkBeardSync').addEventListener('change', (e) => { state.layers.beardSyncHair = e.target.checked; renderCanvas(); });
+
+  // Photo controls
+  $('btnAutoEnhance').addEventListener('click', () => {
+    pushHistory();
+    Object.assign(state.photo, { filterId: 'studio-warm', brightness: 105, contrast: 108, warmth: 8, saturation: 106, vignette: 10 });
+    syncSliders(); renderAllLists(); renderCanvas(); showToast('Auto-enhanced locally');
+  });
+  $('btnRotL').addEventListener('click', () => { state.photo.rotateDeg = (state.photo.rotateDeg - 90) % 360; renderCanvas(); });
+  $('btnRotR').addEventListener('click', () => { state.photo.rotateDeg = (state.photo.rotateDeg + 90) % 360; renderCanvas(); });
+  $('btnMirrorPhoto').addEventListener('click', () => { state.photo.mirror = !state.photo.mirror; syncSliders(); renderCanvas(); });
+  $('btnResetPhoto').addEventListener('click', () => {
+    Object.assign(state.photo, { filterId: 'original', brightness: 100, contrast: 100, exposure: 0, warmth: 0, saturation: 100, vignette: 0, bokeh: 0, rotateDeg: 0, mirror: false });
+    syncSliders(); renderAllLists(); renderCanvas();
+  });
+
+  // Guides
+  [['gMesh', 'mesh'], ['gGolden', 'golden'], ['gThirds', 'thirds'], ['gSymmetry', 'symmetry'], ['gAnchor', 'anchor']].forEach(([id, k]) => {
+    $(id).addEventListener('click', () => { state.guides[k] = !state.guides[k]; syncSliders(); renderCanvas(); });
+  });
+
+  // Color lab extras
+  $('customColorPicker').addEventListener('input', (e) => {
+    state.adjust.shadeId = 'custom';
+    state.adjust.customHex = e.target.value;
+    if (state.adjust.tintStrength < 20) state.adjust.tintStrength = 62;
+    syncSliders(); renderSwatches(); renderCanvas();
+  });
+  $('chkOmbre').addEventListener('change', (e) => { state.adjust.ombreEnabled = e.target.checked; renderCanvas(); });
+  $('ombreColorPicker').addEventListener('input', (e) => { state.adjust.tipHex = e.target.value; state.adjust.ombreEnabled = true; $('chkOmbre').checked = true; renderCanvas(); });
+  $('btnMatchUndertone').addEventListener('click', () => {
+    const ut = state.analysis?.undertone || 'neutral';
+    const picks = COLOR_SHADES.filter((c) => c.undertone.includes(ut) && c.id !== 'natural');
+    const chosen = picks[Math.floor(Math.random() * picks.length)] || COLOR_SHADES[3];
+    state.adjust.shadeId = chosen.id; state.adjust.tintStrength = chosen.intensity;
+    syncSliders(); renderSwatches(); renderCanvas();
+    showToast(`Matched ${chosen.labelEn} for ${ut} undertone`);
+  });
+  $('btnMatchLight').addEventListener('click', () => {
+    const l = state.analysis?.quality?.lighting || 90;
+    state.adjust.hairBrightness = Math.max(85, Math.min(115, Math.round(88 + (l / 100) * 18)));
+    state.adjust.hairContrast = 104;
+    syncSliders(); renderCanvas(); showToast('Matched photo lighting');
+  });
+
+  // Analysis brief actions
+  $('btnCopyBrief').addEventListener('click', () => {
+    navigator.clipboard?.writeText(`${getActiveStyle().nameEn}: ${$('barberBriefText').textContent}`).then(() => showToast('Barber brief copied!')).catch(() => showToast('Select text to copy.'));
+  });
+  $('btnDownloadCard').addEventListener('click', () => downloadDataUrl(renderer.exportBarberCard(state, $('barberBriefText').textContent), 'dressing-sense-stylist-card.png'));
+  $('btnPrintBrief').addEventListener('click', () => window.print());
+
+  // Compare & Quad slots
+  document.querySelectorAll('[data-cmp]').forEach((b) => b.addEventListener('click', () => setCompareMode(b.dataset.cmp)));
+  document.querySelectorAll('[data-slot]').forEach((b) => b.addEventListener('click', () => {
+    const idx = Number(b.dataset.slot);
+    state.quadSlots[idx] = state.selectedStyleId;
+    showToast(`Pinned to Slot ${String.fromCharCode(65 + idx)}`);
+    if (state.compareMode === 'quad') renderCanvas();
+  }));
+
+  // Export & Save Lookbook
+  $('expFormat').addEventListener('change', (e) => { state.exportFormat = e.target.value; savePrefs(); });
+  $('expScale').addEventListener('change', (e) => { state.exportScale = Number(e.target.value); savePrefs(); });
+  $('cExpQ').addEventListener('input', (e) => { state.exportQuality = Number(e.target.value); $('vExpQ').textContent = `${state.exportQuality}%`; savePrefs(); });
+  $('chkWatermark').addEventListener('change', (e) => { state.watermark = e.target.checked; savePrefs(); });
+  $('btnExportLook').addEventListener('click', exportLook);
+  $('btnExportCollage').addEventListener('click', () => downloadDataUrl(renderer.exportCollage(state), 'dressing-sense-collage.png'));
+  $('btnCopyImg').addEventListener('click', async () => {
+    try {
+      const { canvas: out } = renderer.exportImage(state, { format: 'png', scale: 1 });
+      out.toBlob(async (blob) => {
+        if (blob && navigator.clipboard && window.ClipboardItem) {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          showToast('Image copied to clipboard!');
+        } else showToast('Clipboard image copy unsupported here.');
       });
-      document.querySelectorAll('.tab-panel').forEach((p) => {
-        p.hidden = true;
-        p.classList.remove('active');
-      });
-      btn.classList.add('active');
-      btn.setAttribute('aria-selected', 'true');
-      const panel = document.getElementById(`panel-${btn.dataset.tab}`);
-      if (panel) {
-        panel.hidden = false;
-        panel.classList.add('active');
+    } catch { showToast('Copy unavailable.'); }
+  });
+  $('btnShareImg').addEventListener('click', async () => {
+    const { canvas: out } = renderer.exportImage(state, { format: 'png', scale: 1, watermark: state.watermark });
+    out.toBlob(async (blob) => {
+      const file = blob ? new File([blob], 'dressing-sense-look.png', { type: 'image/png' }) : null;
+      if (file && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ title: 'Dressing Sense Look', files: [file] }).catch(() => {});
+      } else {
+        exportLook();
       }
     });
   });
 
-  // Filter tabs
-  document.querySelectorAll('.filter-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.filter-btn').forEach((b) => {
-        b.classList.remove('active');
-        b.setAttribute('aria-selected', 'false');
-      });
-      btn.classList.add('active');
-      btn.setAttribute('aria-selected', 'true');
-      state.filter = btn.dataset.filter;
-      renderGallery();
-    });
+  document.querySelectorAll('#starPicker button').forEach((b) => b.addEventListener('click', () => {
+    state.starRating = Number(b.dataset.star);
+    document.querySelectorAll('#starPicker button').forEach((s) => s.classList.toggle('lit', Number(s.dataset.star) <= state.starRating));
+  }));
+  $('btnSaveLook').addEventListener('click', () => {
+    const st = getActiveStyle();
+    const name = $('lookNameInput').value.trim() || `${st.nameEn} Look`;
+    const notes = $('lookNotesInput').value.trim();
+    const { dataUrl } = renderer.exportImage(state, { format: 'jpeg', scale: 1, quality: 70 });
+    const entry = {
+      id: `lk_${Date.now()}`, name, notes, rating: state.starRating,
+      styleName: st.nameEn, thumb: dataUrl, snapshot: getSnapshot(),
+    };
+    state.lookbook = [entry, ...state.lookbook].slice(0, 40);
+    storage.saveLookbook(state.lookbook);
+    $('lookNameInput').value = ''; $('lookNotesInput').value = '';
+    renderLookbook(); showToast('Look saved offline!'); haptic(14);
   });
 
-  // Sliders
-  const bindSlider = (id, labelId, key, fmt) => {
-    const input = document.getElementById(id);
-    const label = document.getElementById(labelId);
-    input.addEventListener('input', () => {
-      state.adjust[key] = Number(input.value);
-      label.textContent = fmt(state.adjust[key]);
+  // 3D scan controls
+  $('scanFrameSlider').addEventListener('input', (e) => applyScanFrame(Number(e.target.value)));
+  $('btnClearScan').addEventListener('click', clearScan);
+  $('btnTurntable').addEventListener('click', () => {
+    if (state.turntableTimer) { stopTurntable(); return; }
+    if (!state.scanFrames.length) return;
+    $('btnTurntable').textContent = t('scanPause');
+    let dir = 1;
+    state.turntableTimer = setInterval(() => {
+      let next = state.scanIndex + dir;
+      if (next >= state.scanFrames.length || next < 0) { dir *= -1; next = state.scanIndex + dir; }
+      applyScanFrame(Math.max(0, Math.min(state.scanFrames.length - 1, next)));
+    }, 320);
+  });
+
+  // Camera & Scan Modals
+  $('btnCamFlip').addEventListener('click', () => { state.cameraFacing = state.cameraFacing === 'user' ? 'environment' : 'user'; openCamera(); });
+  $('btnCamGrid').addEventListener('click', () => { $('camGrid').hidden = !$('camGrid').hidden; });
+  $('btnCamTimer').addEventListener('click', () => {
+    if (!state.cameraStream) return;
+    let c = 3; $('cameraCountdown').hidden = false; $('cameraCountdown').textContent = '3';
+    const iv = setInterval(() => { c--; if (c <= 0) { clearInterval(iv); $('cameraCountdown').hidden = true; captureCameraPhoto(); } else $('cameraCountdown').textContent = String(c); }, 850);
+  });
+  $('btnCameraCapture').addEventListener('click', captureCameraPhoto);
+  $('btnStartScan').addEventListener('click', () => runTimedScan(10000));
+  $('btnScan5s').addEventListener('click', () => runTimedScan(5000));
+  $('btnScan15s').addEventListener('click', () => runTimedScan(15000));
+  $('btnUploadVideo').addEventListener('click', () => $('videoUploadInput').click());
+  $('videoUploadInput').addEventListener('change', (e) => { if (e.target.files?.[0]) handleVideoUpload(e.target.files[0]); e.target.value = ''; });
+
+  // Settings / Backup / Modals
+  $('themeLightBtn').addEventListener('click', () => applyTheme('light'));
+  $('themeDarkBtn').addEventListener('click', () => applyTheme('dark'));
+  $('densNormBtn').addEventListener('click', () => applyDensity('normal'));
+  $('densCompactBtn').addEventListener('click', () => applyDensity('compact'));
+  $('btnExportJson').addEventListener('click', () => {
+    const blob = new Blob([storage.exportAll()], { type: 'application/json' });
+    downloadDataUrl(URL.createObjectURL(blob), 'dressing-sense-backup.json');
+  });
+  $('btnImportJson').addEventListener('click', () => $('importJsonInput').click());
+  $('importJsonInput').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    f.text().then((txt) => {
+      storage.importAll(txt);
+      state.lookbook = storage.getLookbook();
+      state.favorites = storage.getFavorites();
+      renderLookbook(); renderGallery(); showToast('Backup restored offline!');
+    }).catch(() => showToast('Invalid backup file.'));
+  });
+  $('btnWipeData').addEventListener('click', () => {
+    storage.clearAll();
+    state.lookbook = []; state.favorites = new Set(); state.recent = [];
+    renderLookbook(); renderGallery(); renderRecent();
+    showToast('All local data cleared.');
+  });
+  $('btnOpenTour').addEventListener('click', () => { $('settingsModal').hidden = true; $('tourModal').hidden = false; });
+  $('btnOpenKeys').addEventListener('click', () => { $('settingsModal').hidden = true; $('keysModal').hidden = false; });
+  $('cmdInput').addEventListener('input', (e) => renderCommands(e.target.value));
+
+  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => {
+    const id = b.dataset.close;
+    $(id).hidden = true;
+    if (id === 'cameraModal') { stopStream(state.cameraStream); state.cameraStream = null; }
+    if (id === 'scanModal') { stopStream(state.scanStream); state.scanStream = null; }
+  }));
+
+  // Drag-and-drop & clipboard paste
+  canvasShell.addEventListener('dragover', (e) => { e.preventDefault(); $('dropOverlay').hidden = false; });
+  canvasShell.addEventListener('dragleave', () => { $('dropOverlay').hidden = true; });
+  canvasShell.addEventListener('drop', (e) => {
+    e.preventDefault(); $('dropOverlay').hidden = true;
+    const f = e.dataTransfer?.files?.[0];
+    if (f) { if (f.type.startsWith('video/')) handleVideoUpload(f); else handleImageFile(f); }
+  });
+  window.addEventListener('paste', (e) => {
+    const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith('image/'));
+    if (item) handleImageFile(item.getAsFile());
+  });
+
+  // Mobile-native multi-touch gestures (1-finger drag / paint, 2-finger pinch zoom & rotate, double-tap reset)
+  canvas.addEventListener('pointerdown', (e) => {
+    if (state.compareMode === 'split-h' || state.compareMode === 'split-v') return;
+    canvas.setPointerCapture(e.pointerId);
+
+    if (state.brushActive) {
+      state.isPainting = true;
+      const rect = canvas.getBoundingClientRect();
+      renderer.paintMask((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height, state.brushSize, state.brushSoft / 100, state.brushMode);
       renderCanvas();
-    });
-  };
+      return;
+    }
 
-  bindSlider('ctrlScale', 'valScale', 'scale', (v) => `${v}%`);
-  bindSlider('ctrlY', 'valY', 'offsetY', (v) => `${v} px`);
-  bindSlider('ctrlX', 'valX', 'offsetX', (v) => `${v} px`);
-  bindSlider('ctrlTilt', 'valTilt', 'tilt', (v) => `${v}°`);
-  bindSlider('ctrlYaw', 'valYaw', 'yaw', (v) => `${v}°`);
-  bindSlider('ctrlTint', 'valTint', 'tintStrength', (v) => `${v}%`);
-  bindSlider('ctrlOpacity', 'valOpacity', 'opacity', (v) => `${v}%`);
-  bindSlider('ctrlBrightness', 'valBrightness', 'brightness', (v) => `${v}%`);
-  bindSlider('ctrlContrast', 'valContrast', 'contrast', (v) => `${v}%`);
-  bindSlider('ctrlFeather', 'valFeather', 'feather', (v) => `${v}%`);
+    const now = Date.now();
+    if (state.activePointers.size === 0 && now - state.lastTapAt < 280) {
+      state.adjust.offsetX = 0; state.adjust.offsetY = 0; state.adjust.scale = 100; state.adjust.tilt = 0;
+      syncSliders(); renderCanvas(); showToast('Fit centered');
+    }
+    state.lastTapAt = now;
 
-  el.btnFlip.addEventListener('click', () => {
-    state.adjust.flipH = !state.adjust.flipH;
-    el.btnFlip.setAttribute('aria-pressed', String(state.adjust.flipH));
-    renderCanvas();
-  });
-
-  // Scan scrubber
-  el.scanFrameSlider.addEventListener('input', (e) => {
-    applyScanFrame(Number(e.target.value));
-  });
-  el.btnClearScan.addEventListener('click', () => {
-    clearScanFrames();
-    showToast('Exited 3D scan preview');
-  });
-
-  // Drag & Drop upload onto canvas shell
-  el.canvasShell.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    el.dropOverlay.hidden = false;
-  });
-  el.canvasShell.addEventListener('dragleave', () => {
-    el.dropOverlay.hidden = true;
-  });
-  el.canvasShell.addEventListener('drop', (e) => {
-    e.preventDefault();
-    el.dropOverlay.hidden = true;
-    const file = e.dataTransfer?.files?.[0];
-    if (file) {
-      if (file.type.startsWith('video/')) handleUploadedVideo(file);
-      else handleUploadedImageFile(file);
+    state.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (state.activePointers.size === 2) {
+      const [p1, p2] = Array.from(state.activePointers.values());
+      state.pinchStart = {
+        dist: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+        angle: Math.atan2(p2.y - p1.y, p2.x - p1.x),
+        scale: state.adjust.scale,
+        tilt: state.adjust.tilt,
+      };
+    } else if (state.activePointers.size === 1) {
+      state.dragStart = { x: e.clientX, y: e.clientY, ox: state.adjust.offsetX, oy: state.adjust.offsetY };
     }
   });
 
-  // Pointer drag hair directly on canvas
-  el.canvas.addEventListener('pointerdown', (e) => {
-    if (state.compareMode) return;
-    state.isDraggingHair = true;
-    el.canvas.classList.add('dragging');
-    el.canvas.setPointerCapture(e.pointerId);
-    state.dragStart = {
-      x: e.clientX,
-      y: e.clientY,
-      offsetX: state.adjust.offsetX,
-      offsetY: state.adjust.offsetY,
-    };
-  });
-  el.canvas.addEventListener('pointermove', (e) => {
-    if (!state.isDraggingHair) return;
-    const rect = el.canvas.getBoundingClientRect();
-    const scaleX = 864 / Math.max(rect.width, 1);
-    const scaleY = 1152 / Math.max(rect.height, 1);
-    const nx = Math.round(state.dragStart.offsetX + (e.clientX - state.dragStart.x) * scaleX);
-    const ny = Math.round(state.dragStart.offsetY + (e.clientY - state.dragStart.y) * scaleY);
-    state.adjust.offsetX = Math.max(-120, Math.min(120, nx));
-    state.adjust.offsetY = Math.max(-140, Math.min(140, ny));
-    syncSlidersFromState();
-    renderCanvas();
-  });
-  const endHairDrag = () => {
-    state.isDraggingHair = false;
-    el.canvas.classList.remove('dragging');
-  };
-  el.canvas.addEventListener('pointerup', endHairDrag);
-  el.canvas.addEventListener('pointercancel', endHairDrag);
-
-  // Scroll wheel resize hair on canvas
-  el.canvas.addEventListener(
-    'wheel',
-    (e) => {
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 2 : -2;
-      state.adjust.scale = Math.max(65, Math.min(155, state.adjust.scale + delta));
-      syncSlidersFromState();
+  canvas.addEventListener('pointermove', (e) => {
+    if (state.brushActive && state.isPainting) {
+      const rect = canvas.getBoundingClientRect();
+      renderer.paintMask((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height, state.brushSize, state.brushSoft / 100, state.brushMode);
       renderCanvas();
-    },
-    { passive: false }
-  );
+      return;
+    }
+    if (!state.activePointers.has(e.pointerId) || state.lockHair) return;
+    state.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (state.activePointers.size === 2 && state.pinchStart) {
+      const [p1, p2] = Array.from(state.activePointers.values());
+      const d = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      if (state.mode3d) {
+        head3d.zoom = Math.max(0.75, Math.min(1.45, d / Math.max(state.pinchStart.dist, 1)));
+      } else {
+        state.adjust.scale = Math.max(60, Math.min(160, Math.round(state.pinchStart.scale * (d / Math.max(state.pinchStart.dist, 1)))));
+        state.adjust.tilt = Math.max(-30, Math.min(30, Math.round(state.pinchStart.tilt + ((ang - state.pinchStart.angle) * 180) / Math.PI)));
+        syncSliders();
+      }
+      renderCanvas();
+    } else if (state.activePointers.size === 1 && state.dragStart) {
+      if (state.mode3d) {
+        const dx = e.clientX - state.dragStart.x;
+        const dy = e.clientY - state.dragStart.y;
+        head3d.nudge(dx * 0.008, dy * 0.005);
+        state.dragStart.x = e.clientX;
+        state.dragStart.y = e.clientY;
+        renderCanvas();
+      } else {
+        const rect = canvas.getBoundingClientRect();
+        state.adjust.offsetX = Math.max(-140, Math.min(140, Math.round(state.dragStart.ox + (e.clientX - state.dragStart.x) * (864 / Math.max(rect.width, 1)))));
+        state.adjust.offsetY = Math.max(-160, Math.min(160, Math.round(state.dragStart.oy + (e.clientY - state.dragStart.y) * (1152 / Math.max(rect.height, 1)))));
+        syncSliders(); renderCanvas();
+      }
+    }
+  });
+  const endPtr = (e) => {
+    state.activePointers.delete(e.pointerId);
+    if (state.activePointers.size < 2) state.pinchStart = null;
+    if (state.activePointers.size === 1) {
+      const [rem] = Array.from(state.activePointers.values());
+      state.dragStart = { x: rem.x, y: rem.y, ox: state.adjust.offsetX, oy: state.adjust.offsetY };
+    }
+    if (state.isPainting) { state.isPainting = false; pushHistory(); }
+  };
+  canvas.addEventListener('pointerup', endPtr);
+  canvas.addEventListener('pointercancel', endPtr);
+  canvas.addEventListener('wheel', (e) => {
+    if (state.lockHair && !state.mode3d) return;
+    e.preventDefault();
+    if (state.mode3d) {
+      head3d.zoom = Math.max(0.75, Math.min(1.45, head3d.zoom + (e.deltaY < 0 ? 0.05 : -0.05)));
+    } else {
+      state.adjust.scale = Math.max(60, Math.min(160, state.adjust.scale + (e.deltaY < 0 ? 2 : -2)));
+      syncSliders();
+    }
+    renderCanvas();
+  }, { passive: false });
 
   // Split divider drag
-  el.splitDivider.addEventListener('pointerdown', (e) => {
-    state.isDraggingSplit = true;
-    el.splitDivider.setPointerCapture(e.pointerId);
-  });
-  el.splitDivider.addEventListener('pointermove', (e) => {
+  $('splitDivider').addEventListener('pointerdown', (e) => { state.isDraggingSplit = true; $('splitDivider').setPointerCapture(e.pointerId); });
+  $('splitDivider').addEventListener('pointermove', (e) => {
     if (!state.isDraggingSplit) return;
-    const rect = el.canvasShell.getBoundingClientRect();
-    const ratio = Math.max(0.06, Math.min(0.94, (e.clientX - rect.left) / rect.width));
-    state.splitRatio = ratio;
-    el.splitDivider.style.left = `${ratio * 100}%`;
-    el.splitDivider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+    const rect = canvasShell.getBoundingClientRect();
+    const r = state.compareMode === 'split-v'
+      ? (e.clientY - rect.top) / rect.height
+      : (e.clientX - rect.left) / rect.width;
+    state.splitRatio = Math.max(0.06, Math.min(0.94, r));
+    $('splitDivider').style.left = state.compareMode === 'split-v' ? '0' : `${state.splitRatio * 100}%`;
+    $('splitDivider').style.top = state.compareMode === 'split-v' ? `${state.splitRatio * 100}%` : '0';
     renderCanvas();
   });
-  const endSplit = () => {
-    state.isDraggingSplit = false;
-  };
-  el.splitDivider.addEventListener('pointerup', endSplit);
-  el.splitDivider.addEventListener('pointercancel', endSplit);
-  el.splitDivider.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft') state.splitRatio = Math.max(0.06, state.splitRatio - 0.04);
-    if (e.key === 'ArrowRight') state.splitRatio = Math.min(0.94, state.splitRatio + 0.04);
-    el.splitDivider.style.left = `${state.splitRatio * 100}%`;
-    renderCanvas();
+  const endSplit = () => { state.isDraggingSplit = false; };
+  $('splitDivider').addEventListener('pointerup', endSplit);
+  $('splitDivider').addEventListener('pointercancel', endSplit);
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+      if (e.key === 'Escape') { $('cmdModal').hidden = true; }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('cmdModal').hidden = false; renderCommands(''); $('cmdInput').focus(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); applySnapshot(history.undo(getSnapshot())); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); applySnapshot(history.redo(getSnapshot())); return; }
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.modal-backdrop').forEach((m) => { m.hidden = true; });
+      stopStream(state.cameraStream); state.cameraStream = null;
+      stopStream(state.scanStream); state.scanStream = null;
+      return;
+    }
+    const k = e.key.toLowerCase();
+    const step = e.shiftKey ? 10 : 2;
+    if (k === 'c') $('btnCompareCycle').click();
+    else if (k === 'm') $('btnMeshQuick').click();
+    else if (k === 'g') $('gGolden').click();
+    else if (k === 'b' && !state.peekOriginal) { state.peekOriginal = true; renderCanvas(); }
+    else if (k === '[') {
+      const idx = HAIRSTYLE_CATALOG.findIndex((s) => s.id === state.selectedStyleId);
+      selectStyle(HAIRSTYLE_CATALOG[(idx - 1 + HAIRSTYLE_CATALOG.length) % HAIRSTYLE_CATALOG.length].id);
+    } else if (k === ']') {
+      const idx = HAIRSTYLE_CATALOG.findIndex((s) => s.id === state.selectedStyleId);
+      selectStyle(HAIRSTYLE_CATALOG[(idx + 1) % HAIRSTYLE_CATALOG.length].id);
+    }
+    else if (k === 'e') { switchNav('studio'); activateSubtab('brush'); setBrush(!state.brushActive); }
+    else if (k === 'r') $('btnResetFit').click();
+    else if (k === 't') applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+    else if (k === 'l') $('btnLang').click();
+    else if (k === 'd') exportLook();
+    else if (k === '?') $('keysModal').hidden = false;
+    else if (e.key === 'ArrowLeft') { state.adjust.offsetX = Math.max(-140, state.adjust.offsetX - step); syncSliders(); renderCanvas(); }
+    else if (e.key === 'ArrowRight') { state.adjust.offsetX = Math.min(140, state.adjust.offsetX + step); syncSliders(); renderCanvas(); }
+    else if (e.key === 'ArrowUp') { state.adjust.offsetY = Math.max(-160, state.adjust.offsetY - step); syncSliders(); renderCanvas(); }
+    else if (e.key === 'ArrowDown') { state.adjust.offsetY = Math.min(160, state.adjust.offsetY + step); syncSliders(); renderCanvas(); }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key.toLowerCase() === 'b' && state.peekOriginal) { state.peekOriginal = false; renderCanvas(); }
   });
 }
 
 async function init() {
-  renderSwatches();
+  applyTheme(state.theme);
+  applyDensity(state.density);
   bindEvents();
-  await preloadAssets();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  try {
+    const res = await fetch(`assets/overlay-meta.json?${ASSET_VER}`);
+    state.overlayMeta = await res.json();
+  } catch (err) {
+    console.warn('Could not load overlay-meta.json', err);
+  }
+
+  await Promise.all(
+    HAIRSTYLE_CATALOG.map(async (s) => {
+      const src = `${state.overlayMeta[s.id]?.file || `assets/hair-${s.id}.png`}?${ASSET_VER}`;
+      try { state.hairImages.set(s.id, await loadImage(src)); } catch {}
+    })
+  );
+
+  applyLanguage();
   await loadDemo('man');
+  pushHistory();
 }
 
 init();

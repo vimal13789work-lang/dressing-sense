@@ -16,21 +16,32 @@ const MIME_TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
-  '.wasm': 'application/wasm',
 };
+
+// Strict Content-Security-Policy guarantees NO image or data can ever leave the device.
+const OFFLINE_CSP =
+  "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';";
 
 const server = http.createServer((req, res) => {
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
+  // Refuse any upload/POST routes: this app is strictly 100% offline & client-side.
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Offline client-only app: uploads to server are disabled.' }));
+    return;
+  }
+
   if (reqUrl.pathname === '/healthz') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, service: 'dressing-sense' }));
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, mode: 'offline-client-only', service: 'dressing-sense' }));
     return;
   }
 
@@ -40,13 +51,20 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  let safePath = decodeURIComponent(reqUrl.pathname);
+  let safePath;
+  try {
+    safePath = decodeURIComponent(reqUrl.pathname);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
   if (safePath === '/') {
     safePath = '/index.html';
   }
 
   const resolvedPath = path.normalize(path.join(PUBLIC_DIR, safePath));
-  if (!resolvedPath.startsWith(PUBLIC_DIR)) {
+  if (resolvedPath !== PUBLIC_DIR && !resolvedPath.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Forbidden');
     return;
@@ -66,13 +84,19 @@ const server = http.createServer((req, res) => {
       'Content-Type': contentType,
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': OFFLINE_CSP,
+      'Permissions-Policy': 'camera=(self), microphone=()',
     });
 
-    const stream = fs.createReadStream(resolvedPath);
-    stream.pipe(res);
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    fs.createReadStream(resolvedPath).pipe(res);
   });
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Dressing Sense studio running at http://localhost:${PORT}`);
+  console.log(`Dressing Sense (100% Offline Studio) running at http://localhost:${PORT}`);
 });
