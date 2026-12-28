@@ -43,6 +43,12 @@ const state = {
   hairOn3D: false,
   spin3dTimer: null,
   scanCancelled: false,
+  scanPrepTimer: null,
+  voiceGuide: (() => { try { return localStorage.getItem('ds_voice_guide') !== '0'; } catch { return true; } })(),
+  scanTab: 'clips',
+  clipDurationSec: 3,
+  activeAngleIdx: 0,
+  clipSlots: [null, null, null, null, null],
   countdownTimer: null,
   lockHair: false,
   brushActive: false,
@@ -848,20 +854,39 @@ function applyScanFrame(idx, keepConsensus = false) {
   renderCanvas();
 }
 
-async function ingestScanFrames(urls) {
-  if (!urls || !urls.length) { showToast('No frames captured.'); return; }
-  setBuildProgress(18, `1/4 Analyzing ${urls.length} multi-angle frames offline...`);
+async function ingestScanFrames(items) {
+  if (!items || !items.length) { showToast('No frames captured.'); return; }
+  setBuildProgress(18, `1/4 Analyzing ${items.length} multi-angle frames offline...`);
   await new Promise((r) => setTimeout(r, 20));
 
   const frames = [];
-  for (let i = 0; i < urls.length; i++) {
+  for (let i = 0; i < items.length; i++) {
+    const raw = items[i];
+    const dataUrl = typeof raw === 'string' ? raw : raw?.dataUrl;
+    const hintYaw = typeof raw === 'object' && raw !== null ? raw.hintYaw : undefined;
+    const hintPitch = typeof raw === 'object' && raw !== null ? raw.hintPitch : undefined;
+    if (!dataUrl) continue;
     try {
-      const img = await loadImage(urls[i]);
+      const img = await loadImage(dataUrl);
       const analysis = analyzeFaceOffline(img, null);
-      frames.push({ dataUrl: urls[i], image: img, analysis });
+      // Apply guided angle hint when user recorded a dedicated Left/Right/Up/Down clip
+      // and pure-JS CV underestimated the turned angle
+      if (hintYaw !== undefined) {
+        if (Math.abs(hintYaw) >= 18 && Math.abs(analysis.yaw || 0) < 12) {
+          analysis.yaw = hintYaw;
+        } else if (hintYaw === 0 && Math.abs(analysis.yaw || 0) > 16) {
+          analysis.yaw = Math.round((analysis.yaw || 0) * 0.35);
+        }
+      }
+      if (hintPitch !== undefined) {
+        if (Math.abs(hintPitch) >= 8 && Math.abs(analysis.pitch || 0) < 6) {
+          analysis.pitch = hintPitch;
+        }
+      }
+      frames.push({ dataUrl, image: img, analysis });
     } catch {}
     if (i % 4 === 0) {
-      setBuildProgress(18 + Math.round(((i + 1) / urls.length) * 42), `1/4 Analyzing frame ${i + 1}/${urls.length}...`);
+      setBuildProgress(18 + Math.round(((i + 1) / items.length) * 42), `1/4 Analyzing frame ${i + 1}/${items.length}...`);
     }
   }
   if (!frames.length) {
@@ -982,19 +1007,234 @@ async function captureCameraPhoto() {
   showToast('Captured offline — best hairstyle applied!');
 }
 
+const SCAN_ANGLES = [
+  {
+    id: 'front', arrow: '●', label: 'Front', hiLabel: 'सीधा', hintYaw: 0, hintPitch: 0,
+    enTip: 'Look straight at the camera with a neutral calm face.',
+    hiTip: 'सीधे कैमरे की तरफ शांत चेहरे से देखें।',
+    enVoice: 'Look straight ahead',
+    hiVoice: 'सीधे कैमरे की तरफ देखें',
+  },
+  {
+    id: 'left', arrow: '←', label: 'Left', hiLabel: 'बाएँ', hintYaw: -32, hintPitch: 0,
+    enTip: 'Start looking Front, then slowly turn your head LEFT.',
+    hiTip: 'पहले सीधा देखें, फिर धीरे-धीरे सिर बाएँ घुमाएँ।',
+    enVoice: 'Turn slowly to your left',
+    hiVoice: 'धीरे से बाएँ घूम जाएँ',
+  },
+  {
+    id: 'right', arrow: '→', label: 'Right', hiLabel: 'दाएँ', hintYaw: 32, hintPitch: 0,
+    enTip: 'Start looking Front, then slowly turn your head RIGHT.',
+    hiTip: 'पहले सीधा देखें, फिर धीरे-धीरे सिर दाएँ घुमाएँ।',
+    enVoice: 'Turn slowly to your right',
+    hiVoice: 'धीरे से दाएँ घूम जाएँ',
+  },
+  {
+    id: 'up', arrow: '↑', label: 'Up', hiLabel: 'ऊपर', hintYaw: 0, hintPitch: 14,
+    enTip: 'Start looking Front, then gently tilt your chin UP.',
+    hiTip: 'पहले सीधा देखें, फिर हल्का सा ऊपर देखें।',
+    enVoice: 'Tilt slightly up',
+    hiVoice: 'हल्का सा ऊपर देखें',
+  },
+  {
+    id: 'down', arrow: '↓', label: 'Down', hiLabel: 'नीचे', hintYaw: 0, hintPitch: -14,
+    enTip: 'Start looking Front, then gently tilt your chin DOWN.',
+    hiTip: 'पहले सीधा देखें, फिर हल्का सा नीचे देखें।',
+    enVoice: 'Tilt slightly down',
+    hiVoice: 'हल्का सा नीचे देखें',
+  },
+];
+
+function stopVoice() {
+  try {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  } catch {}
+}
+
+function speakCue(text) {
+  if (!state.voiceGuide || !text || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const isHi = state.lang === 'hi';
+    u.lang = isHi ? 'hi-IN' : 'en-IN';
+    u.rate = 0.96;
+    u.pitch = 1.0;
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    const match = voices.find((v) => v.lang?.toLowerCase().startsWith(isHi ? 'hi' : 'en-in'))
+      || voices.find((v) => v.lang?.toLowerCase().startsWith(isHi ? 'hi' : 'en'));
+    if (match) u.voice = match;
+    window.speechSynthesis.speak(u);
+  } catch {}
+}
+
+function stopScanAll() {
+  state.scanCancelled = true;
+  if (state.scanPrepTimer) { clearInterval(state.scanPrepTimer); state.scanPrepTimer = null; }
+  stopVoice();
+  $('scanCountdown').hidden = true;
+  $('scanProgress').hidden = true;
+  $('scanProgressBar').style.width = '0%';
+  $('scanGuide').classList.remove('recording');
+  $('scanDirArrow').classList.remove('pulse');
+  $('btnStopScan').hidden = true;
+  $('btnStopAuto').hidden = true;
+  $('btnRecordAngle').disabled = false;
+  $('btnSnapAngle').disabled = false;
+  $('btnUploadAngle').disabled = false;
+  $('btnStartScan').disabled = false;
+  $('btnScan15s').disabled = false;
+}
+
+function runPrepCountdown(subText, voiceText, onReady) {
+  if (state.scanPrepTimer) { clearInterval(state.scanPrepTimer); state.scanPrepTimer = null; }
+  state.scanCancelled = false;
+  let c = 3;
+  $('scanCountdown').hidden = false;
+  $('scanCountdownNum').textContent = String(c);
+  $('scanCountdownSub').textContent = subText;
+  speakCue(voiceText);
+  state.scanPrepTimer = setInterval(() => {
+    if (state.scanCancelled) {
+      clearInterval(state.scanPrepTimer);
+      state.scanPrepTimer = null;
+      $('scanCountdown').hidden = true;
+      return;
+    }
+    c--;
+    if (c <= 0) {
+      clearInterval(state.scanPrepTimer);
+      state.scanPrepTimer = null;
+      $('scanCountdown').hidden = true;
+      onReady();
+    } else {
+      $('scanCountdownNum').textContent = String(c);
+      if (c === 1 && !('speechSynthesis' in window && window.speechSynthesis.speaking)) speakCue('1');
+    }
+  }, 950);
+}
+
+function syncVoiceButton() {
+  const btn = $('btnScanVoice');
+  if (!btn) return;
+  btn.classList.toggle('on', state.voiceGuide);
+  btn.setAttribute('aria-pressed', String(state.voiceGuide));
+  btn.textContent = state.voiceGuide
+    ? (state.lang === 'hi' ? 'वॉइस ON' : 'Voice ON')
+    : (state.lang === 'hi' ? 'वॉइस OFF' : 'Voice OFF');
+}
+
+function switchScanTab(tab) {
+  state.scanTab = tab;
+  document.querySelectorAll('.scan-tab').forEach((b) => {
+    const on = b.dataset.scantab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  $('scanPaneClips').hidden = tab !== 'clips';
+  $('scanPaneAuto').hidden = tab !== 'auto';
+  $('scanPaneGallery').hidden = tab !== 'gallery';
+  const camErr = !$('scanError').hidden;
+  $('scanDirBanner').hidden = tab === 'gallery' || camErr;
+  $('scanCue').hidden = tab === 'gallery' || camErr;
+  if (tab === 'auto') {
+    renderAutoRoadmap(-1, 2);
+    $('scanDirArrow').textContent = '●';
+    $('scanDirText').textContent = state.lang === 'hi' ? '5-एंगल प्लान (2s/स्टेप)' : '5-Angle Plan (2s/step)';
+  } else if (tab === 'clips') {
+    renderScanSlots();
+  }
+}
+
+function renderAutoRoadmap(activeIdx = -1, perSec = 2) {
+  const box = $('scanAutoRoadmap');
+  if (!box) return;
+  const isHi = state.lang === 'hi';
+  box.innerHTML = '';
+  SCAN_ANGLES.forEach((ang, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'scan-chip' + (i === activeIdx ? ' active' : (activeIdx > i ? ' done' : ''));
+    chip.textContent = `${i + 1}. ${ang.arrow} ${isHi ? ang.hiLabel : ang.label} (${perSec}s)`;
+    box.appendChild(chip);
+  });
+}
+
+function renderScanSlots() {
+  const grid = $('scanSlotsGrid');
+  if (!grid) return;
+  const isHi = state.lang === 'hi';
+  const active = SCAN_ANGLES[state.activeAngleIdx] || SCAN_ANGLES[0];
+  let doneCount = 0;
+  grid.innerHTML = '';
+
+  SCAN_ANGLES.forEach((ang, i) => {
+    const slot = state.clipSlots[i];
+    if (slot) doneCount++;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'scan-slot' + (i === state.activeAngleIdx ? ' active' : '') + (slot ? ' done' : '');
+    if (slot?.thumbUrl) {
+      btn.innerHTML = `<img class="scan-slot-thumb" src="${slot.thumbUrl}" alt="${ang.label}" /><span>${isHi ? ang.hiLabel : ang.label}</span><span class="scan-slot-check">✓</span>`;
+    } else {
+      btn.innerHTML = `<span class="scan-slot-arrow">${ang.arrow}</span><span>${i + 1}. ${isHi ? ang.hiLabel : ang.label}</span>`;
+    }
+    btn.addEventListener('click', () => {
+      state.activeAngleIdx = i;
+      renderScanSlots();
+      speakCue(isHi ? ang.hiTip : ang.enTip);
+    });
+    grid.appendChild(btn);
+  });
+
+  const activeDone = !!state.clipSlots[state.activeAngleIdx];
+  $('scanDirArrow').textContent = active.arrow;
+  $('scanDirText').textContent = `${state.activeAngleIdx + 1}/5 ${isHi ? active.hiLabel : active.label}${activeDone ? ' ✓' : ''}`;
+  $('scanActiveInfo').innerHTML = isHi
+    ? `<b>${active.arrow} ${active.hiLabel}:</b> ${active.hiTip} (${state.clipDurationSec}s)`
+    : `<b>${active.arrow} ${active.label}:</b> ${active.enTip} (${state.clipDurationSec}s)`;
+  $('btnRecordAngle').textContent = activeDone
+    ? (isHi ? `फिर रिकॉर्ड (${state.clipDurationSec}s)` : `Retake ${active.label} (${state.clipDurationSec}s)`)
+    : (isHi ? `${active.hiLabel} रिकॉर्ड (${state.clipDurationSec}s)` : `Record ${active.label} (${state.clipDurationSec}s)`);
+  $('scanCue').textContent = isHi
+    ? `${active.arrow} ${active.hiLabel} चुनें और ${state.clipDurationSec}s क्लिप लें`
+    : `${active.arrow} ${active.label} — tap Record (${state.clipDurationSec}s) or Upload`;
+
+  const buildBtn = $('btnBuild5Clip3D');
+  buildBtn.disabled = doneCount === 0;
+  buildBtn.classList.toggle('ready', doneCount >= 3);
+  buildBtn.textContent = isHi
+    ? `3D हेड मॉडल बनाएँ (${doneCount}/5)`
+    : `Build 3D Head Model (${doneCount}/5)`;
+}
+
+function advanceToNextEmptyAngle(fromIdx) {
+  for (let offset = 1; offset <= SCAN_ANGLES.length; offset++) {
+    const idx = (fromIdx + offset) % SCAN_ANGLES.length;
+    if (!state.clipSlots[idx]) {
+      state.activeAngleIdx = idx;
+      return idx;
+    }
+  }
+  return -1;
+}
+
 async function openScanModal() {
   $('scanModal').hidden = false;
   $('scanError').hidden = true;
   $('scanCue').hidden = false;
   $('scanGuide').hidden = false;
-  $('scanProgress').hidden = true;
-  $('scanProgressBar').style.width = '0%';
-  state.scanCancelled = false;
+  stopScanAll();
+  syncVoiceButton();
+  switchScanTab(state.scanTab || 'clips');
+  renderScanSlots();
+  renderAutoRoadmap(-1, 2);
+
   if (!navigator.mediaDevices?.getUserMedia) {
     $('scanError').hidden = false;
-    $('scanCue').hidden = true;
     $('scanGuide').hidden = true;
-    $('scanError').textContent = 'Camera unavailable — tap Upload Video or Multi Photos below!';
+    $('scanDirBanner').hidden = true;
+    $('scanCue').hidden = true;
+    $('scanError').textContent = 'Camera unavailable — tap Upload on any angle or use Gallery tab!';
     return;
   }
   try {
@@ -1002,45 +1242,278 @@ async function openScanModal() {
     $('scanVideo').srcObject = state.scanStream;
   } catch (e) {
     $('scanError').hidden = false;
-    $('scanCue').hidden = true;
     $('scanGuide').hidden = true;
-    $('scanError').textContent = `Camera unavailable (${e.name}). Use Upload Video or Multi Photos below!`;
+    $('scanDirBanner').hidden = true;
+    $('scanCue').hidden = true;
+    $('scanError').textContent = `Camera unavailable (${e.name}). Tap Upload on any angle or use Gallery tab!`;
   }
 }
-function runTimedScan(durationMs = 10000) {
-  if (!state.scanStream || !$('scanVideo').videoWidth) return;
-  state.scanCancelled = false;
-  $('scanProgress').hidden = false;
-  $('scanGuide').classList.add('recording');
-  const count = durationMs >= 14000 ? 20 : durationMs >= 9000 ? 15 : 10;
-  const step = durationMs / (count - 1);
-  const shots = [];
-  const t0 = performance.now();
-  let next = 0;
-  const tick = async () => {
-    if (state.scanCancelled) {
-      $('scanGuide').classList.remove('recording');
-      return;
-    }
-    const elap = performance.now() - t0;
-    $('scanProgressBar').style.width = `${Math.min(100, (elap / durationMs) * 100)}%`;
-    const f = elap / durationMs;
-    const rem = Math.max(0, Math.ceil((durationMs - elap) / 1000));
-    if (f < 0.20) $('scanCue').textContent = `1/5 Look Straight (${rem}s)`;
-    else if (f < 0.44) $('scanCue').textContent = `2/5 Turn LEFT Slowly (${rem}s)`;
-    else if (f < 0.68) $('scanCue').textContent = `3/5 Turn RIGHT Slowly (${rem}s)`;
-    else if (f < 0.84) $('scanCue').textContent = `4/5 Tilt Slightly UP (${rem}s)`;
-    else $('scanCue').textContent = `5/5 Tilt DOWN & Center (${rem}s)`;
-    if (elap >= next && shots.length < count) { shots.push(snapVideoFrame($('scanVideo'))); next += step; }
-    if (elap < durationMs) requestAnimationFrame(tick);
-    else {
-      $('scanGuide').classList.remove('recording');
-      $('scanModal').hidden = true;
-      stopStream(state.scanStream); state.scanStream = null;
-      await ingestScanFrames(shots);
-    }
+
+function recordAngleClip(slotIdx = state.activeAngleIdx) {
+  if (!state.scanStream || !$('scanVideo').videoWidth) {
+    showToast('Camera unavailable — tap Upload to pick a 3–4s video or photo for this angle.');
+    return;
+  }
+  const ang = SCAN_ANGLES[slotIdx];
+  const durSec = state.clipDurationSec || 3;
+  const durMs = durSec * 1000;
+  const isHi = state.lang === 'hi';
+
+  $('btnRecordAngle').disabled = true;
+  $('btnSnapAngle').disabled = true;
+  $('btnUploadAngle').disabled = true;
+  $('btnStopScan').hidden = false;
+  $('scanDirArrow').textContent = ang.arrow;
+  $('scanDirText').textContent = `${slotIdx + 1}/5 ${isHi ? ang.hiLabel : ang.label} · ${durSec}s`;
+
+  const subTxt = isHi ? ang.hiTip : ang.enTip;
+  const voiceIntro = isHi
+    ? `${ang.hiLabel}. ${ang.hiTip} तीन, दो, एक.`
+    : `${ang.label}. ${ang.enTip} 3, 2, 1.`;
+
+  runPrepCountdown(subTxt, voiceIntro, () => {
+    $('scanProgress').hidden = false;
+    $('scanGuide').classList.add('recording');
+    $('scanDirArrow').classList.add('pulse');
+    speakCue(isHi ? ang.hiVoice : ang.enVoice);
+
+    const sampleTarget = 8;
+    const step = durMs / (sampleTarget - 1);
+    const candidates = [];
+    const t0 = performance.now();
+    let next = 0;
+
+    const tick = async () => {
+      if (state.scanCancelled) { stopScanAll(); return; }
+      const elap = performance.now() - t0;
+      const rem = Math.max(0, (durMs - elap) / 1000);
+      $('scanProgressBar').style.width = `${Math.min(100, (elap / durMs) * 100)}%`;
+      $('scanCue').textContent = `${ang.arrow} ${isHi ? ang.hiLabel : ang.label} · Hold ${rem.toFixed(1)}s`;
+
+      if (elap >= next && candidates.length < sampleTarget) {
+        const dataUrl = snapVideoFrame($('scanVideo'));
+        candidates.push({ dataUrl, progress: elap / durMs });
+        next += step;
+      }
+      if (elap < durMs) {
+        requestAnimationFrame(tick);
+      } else {
+        // Score & keep the sharpest 3 frames (slight boost for settled 2nd half where angle is reached!)
+        const scored = [];
+        for (const c of candidates) {
+          let sharp = 1;
+          try {
+            const im = await loadImage(c.dataUrl);
+            const off = document.createElement('canvas');
+            off.width = 240; off.height = Math.round((im.height / Math.max(1, im.width)) * 240);
+            off.getContext('2d').drawImage(im, 0, 0, off.width, off.height);
+            sharp = computeFrameSharpness(off) * (0.85 + c.progress * 0.35);
+          } catch {}
+          scored.push({ dataUrl: c.dataUrl, sharp });
+        }
+        const best = scored.sort((a, b) => b.sharp - a.sharp).slice(0, 3);
+        const items = best.map((b) => ({
+          dataUrl: b.dataUrl,
+          hintYaw: ang.hintYaw,
+          hintPitch: ang.hintPitch,
+          slotLabel: ang.label,
+        }));
+        state.clipSlots[slotIdx] = {
+          angleId: ang.id,
+          thumbUrl: best[0]?.dataUrl || '',
+          items,
+        };
+        stopScanAll();
+        const nextIdx = advanceToNextEmptyAngle(slotIdx);
+        renderScanSlots();
+        if (nextIdx >= 0) {
+          const nxt = SCAN_ANGLES[nextIdx];
+          speakCue(isHi ? `${ang.hiLabel} हो गया! अब ${nxt.hiLabel} रिकॉर्ड करें।` : `${ang.label} saved! Next: ${nxt.label}.`);
+          showToast(`${ang.label} clip saved! Next: ${nxt.label}`);
+        } else {
+          speakCue(isHi ? 'पाँचों एंगल तैयार! अब 3D हेड मॉडल बनाएँ।' : 'All 5 angles ready! Tap Build 3D Head Model.');
+          showToast('All 5/5 angles captured — tap Build 3D Head Model!');
+        }
+        haptic(16);
+      }
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+function snapAnglePhoto(slotIdx = state.activeAngleIdx) {
+  if (!state.scanStream || !$('scanVideo').videoWidth) {
+    showToast('Camera unavailable — tap Upload instead.');
+    return;
+  }
+  const ang = SCAN_ANGLES[slotIdx];
+  const isHi = state.lang === 'hi';
+  const dataUrl = snapVideoFrame($('scanVideo'));
+  state.clipSlots[slotIdx] = {
+    angleId: ang.id,
+    thumbUrl: dataUrl,
+    items: [{ dataUrl, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
   };
-  requestAnimationFrame(tick);
+  const nextIdx = advanceToNextEmptyAngle(slotIdx);
+  renderScanSlots();
+  speakCue(nextIdx >= 0
+    ? (isHi ? `${ang.hiLabel} फोटो सेव! अब ${SCAN_ANGLES[nextIdx].hiLabel}।` : `${ang.label} saved! Next: ${SCAN_ANGLES[nextIdx].label}.`)
+    : (isHi ? 'पाँचों एंगल तैयार!' : 'All 5 angles ready!'));
+  haptic(14);
+}
+
+async function handleAngleUpload(file, slotIdx = state.activeAngleIdx) {
+  if (!file) return;
+  const ang = SCAN_ANGLES[slotIdx];
+  const isHi = state.lang === 'hi';
+  if (file.type.startsWith('image/')) {
+    const dataUrl = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = (ev) => res(ev.target.result);
+      r.onerror = rej;
+      r.readAsDataURL(file);
+    });
+    state.clipSlots[slotIdx] = {
+      angleId: ang.id,
+      thumbUrl: dataUrl,
+      items: [{ dataUrl, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
+    };
+    advanceToNextEmptyAngle(slotIdx);
+    renderScanSlots();
+    showToast(`${ang.label} photo added!`);
+    return;
+  }
+  if (file.type.startsWith('video/')) {
+    $('scanCue').textContent = `Reading ${ang.label} clip offline...`;
+    const url = URL.createObjectURL(file);
+    try {
+      const v = document.createElement('video');
+      v.muted = true; v.playsInline = true; v.src = url;
+      await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = rej; });
+      const dur = Math.min(Math.max(v.duration || 2, 0.8), 15);
+      const count = 8;
+      const off = document.createElement('canvas');
+      off.width = Math.min(640, v.videoWidth || 640);
+      off.height = Math.round(((v.videoHeight || 854) / Math.max(1, v.videoWidth || 640)) * off.width);
+      const cx = off.getContext('2d');
+      const candidates = [];
+      for (let i = 0; i < count; i++) {
+        const t = Math.min(dur - 0.05, (i / Math.max(1, count - 1)) * dur);
+        v.currentTime = Math.max(0, t);
+        await new Promise((r) => {
+          const tm = setTimeout(r, 800);
+          v.onseeked = () => { clearTimeout(tm); r(); };
+        });
+        cx.drawImage(v, 0, 0, off.width, off.height);
+        const sharp = computeFrameSharpness(off) * (0.85 + (i / count) * 0.35);
+        candidates.push({ dataUrl: off.toDataURL('image/jpeg', 0.88), sharp });
+      }
+      const best = candidates.sort((a, b) => b.sharp - a.sharp).slice(0, 3);
+      state.clipSlots[slotIdx] = {
+        angleId: ang.id,
+        thumbUrl: best[0]?.dataUrl || '',
+        items: best.map((b) => ({
+          dataUrl: b.dataUrl, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label,
+        })),
+      };
+      advanceToNextEmptyAngle(slotIdx);
+      renderScanSlots();
+      showToast(isHi ? `${ang.hiLabel} वीडियो से 3 बेस्ट फ्रेम लिए गए!` : `${ang.label} clip added (3 sharpest frames)!`);
+    } catch {
+      showToast(`Could not read ${ang.label} video clip.`);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+
+async function build3DFrom5Clips() {
+  const allItems = [];
+  state.clipSlots.forEach((slot) => {
+    if (slot?.items?.length) allItems.push(...slot.items);
+  });
+  if (!allItems.length) {
+    showToast('Record or upload at least 1 angle first.');
+    return;
+  }
+  stopScanAll();
+  $('scanModal').hidden = true;
+  stopStream(state.scanStream); state.scanStream = null;
+  await ingestScanFrames(allItems);
+}
+
+function runTimedScan(durationMs = 10000) {
+  if (!state.scanStream || !$('scanVideo').videoWidth) {
+    showToast('Camera unavailable — use Gallery tab or Upload per angle.');
+    return;
+  }
+  const perMs = durationMs / SCAN_ANGLES.length; // Strict equal calm time: 2s/angle (10s) or 3s/angle (15s)
+  const perSec = Math.round(perMs / 1000);
+  const isHi = state.lang === 'hi';
+
+  $('btnStartScan').disabled = true;
+  $('btnScan15s').disabled = true;
+  $('btnStopAuto').hidden = false;
+  renderAutoRoadmap(-1, perSec);
+
+  const subTxt = isHi
+    ? `हर एंगल पर ${perSec} सेकंड रुकें: सीधा → बाएँ → दाएँ → ऊपर → नीचे`
+    : `Hold each pose ${perSec}s: Front → Left → Right → Up → Down`;
+  const voiceIntro = isHi
+    ? `तैयार हो जाएँ। पहले ${perSec} सेकंड सीधा, फिर बाएँ, दाएँ, ऊपर और नीचे। तीन, दो, एक.`
+    : `Get ready. Hold each pose for ${perSec} seconds: front, left, right, up, then down. 3, 2, 1.`;
+
+  runPrepCountdown(subTxt, voiceIntro, () => {
+    $('scanProgress').hidden = false;
+    $('scanGuide').classList.add('recording');
+    $('scanDirArrow').classList.add('pulse');
+    const count = durationMs >= 14000 ? 20 : 15;
+    const step = durationMs / (count - 1);
+    const items = [];
+    const t0 = performance.now();
+    let next = 0;
+    let lastPhase = -1;
+
+    const tick = async () => {
+      if (state.scanCancelled) { stopScanAll(); return; }
+      const elap = performance.now() - t0;
+      const phaseIdx = Math.min(SCAN_ANGLES.length - 1, Math.floor(elap / perMs));
+      const phaseRem = Math.max(0, ((phaseIdx + 1) * perMs - elap) / 1000);
+      const ang = SCAN_ANGLES[phaseIdx];
+
+      $('scanProgressBar').style.width = `${Math.min(100, (elap / durationMs) * 100)}%`;
+      $('scanDirArrow').textContent = ang.arrow;
+      $('scanDirText').textContent = `${phaseIdx + 1}/5 ${isHi ? ang.hiLabel : ang.label}`;
+      $('scanCue').textContent = `${ang.arrow} ${isHi ? ang.hiLabel : ang.label} · Hold ${phaseRem.toFixed(1)}s`;
+
+      if (phaseIdx !== lastPhase) {
+        lastPhase = phaseIdx;
+        renderAutoRoadmap(phaseIdx, perSec);
+        speakCue(isHi ? ang.hiVoice : ang.enVoice);
+      }
+
+      if (elap >= next && items.length < count) {
+        items.push({
+          dataUrl: snapVideoFrame($('scanVideo')),
+          hintYaw: ang.hintYaw,
+          hintPitch: ang.hintPitch,
+          slotLabel: ang.label,
+        });
+        next += step;
+      }
+
+      if (elap < durationMs) {
+        requestAnimationFrame(tick);
+      } else {
+        speakCue(isHi ? 'स्कैन पूरा! अब 3D मॉडल बन रहा है।' : 'Scan complete! Building your 3D head model.');
+        stopScanAll();
+        $('scanModal').hidden = true;
+        stopStream(state.scanStream); state.scanStream = null;
+        await ingestScanFrames(items);
+      }
+    };
+    requestAnimationFrame(tick);
+  });
 }
 
 async function handleVideoUpload(file) {
@@ -1483,8 +1956,44 @@ function bindEvents() {
     }, 850);
   });
   $('btnCameraCapture').addEventListener('click', captureCameraPhoto);
+  // 5-Angle Guided Capture Studio (v3.1)
+  $('btnScanVoice').addEventListener('click', () => {
+    state.voiceGuide = !state.voiceGuide;
+    syncVoiceButton();
+    if (state.voiceGuide) {
+      speakCue(state.lang === 'hi' ? 'वॉइस गाइड चालू है।' : 'Voice guide is on.');
+    } else {
+      stopVoice();
+    }
+    try { localStorage.setItem('ds_voice_guide', state.voiceGuide ? '1' : '0'); } catch {}
+  });
+  document.querySelectorAll('.scan-tab').forEach((b) => b.addEventListener('click', () => {
+    stopScanAll();
+    switchScanTab(b.dataset.scantab);
+  }));
+  $('btnClipDur3').addEventListener('click', () => {
+    state.clipDurationSec = 3;
+    $('btnClipDur3').classList.add('active');
+    $('btnClipDur4').classList.remove('active');
+    renderScanSlots();
+  });
+  $('btnClipDur4').addEventListener('click', () => {
+    state.clipDurationSec = 4;
+    $('btnClipDur4').classList.add('active');
+    $('btnClipDur3').classList.remove('active');
+    renderScanSlots();
+  });
+  $('btnRecordAngle').addEventListener('click', () => recordAngleClip(state.activeAngleIdx));
+  $('btnSnapAngle').addEventListener('click', () => snapAnglePhoto(state.activeAngleIdx));
+  $('btnUploadAngle').addEventListener('click', () => $('angleUploadInput').click());
+  $('angleUploadInput').addEventListener('change', (e) => {
+    if (e.target.files?.[0]) handleAngleUpload(e.target.files[0], state.activeAngleIdx);
+    e.target.value = '';
+  });
+  $('btnStopScan').addEventListener('click', () => { stopScanAll(); renderScanSlots(); });
+  $('btnStopAuto').addEventListener('click', () => { stopScanAll(); renderAutoRoadmap(-1, 2); });
+  $('btnBuild5Clip3D').addEventListener('click', build3DFrom5Clips);
   $('btnStartScan').addEventListener('click', () => runTimedScan(10000));
-  $('btnScan5s').addEventListener('click', () => runTimedScan(5000));
   $('btnScan15s').addEventListener('click', () => runTimedScan(15000));
   $('btnUploadVideo').addEventListener('click', () => $('videoUploadInput').click());
   $('btnUploadMultiPhotos').addEventListener('click', () => $('multiPhotoInput').click());
@@ -1535,7 +2044,7 @@ function bindEvents() {
       stopStream(state.cameraStream); state.cameraStream = null;
     }
     if (id === 'scanModal') {
-      state.scanCancelled = true;
+      stopScanAll();
       stopStream(state.scanStream); state.scanStream = null;
     }
   }));
@@ -1690,6 +2199,8 @@ function bindEvents() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); applySnapshot(history.redo(getSnapshot())); return; }
     if (e.key === 'Escape') {
       document.querySelectorAll('.modal-backdrop').forEach((m) => { m.hidden = true; });
+      if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; $('cameraCountdown').hidden = true; }
+      stopScanAll();
       stopStream(state.cameraStream); state.cameraStream = null;
       stopStream(state.scanStream); state.scanStream = null;
       return;

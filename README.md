@@ -4,7 +4,7 @@
 
 > **Strict Offline Guarantee:** Every HTTP `POST` upload is rejected with `405`, and a strict Content-Security-Policy (`default-src 'self'; connect-src 'self'; img-src 'self' data: blob:`) prevents your photos or video scans from ever leaving your device.
 
-## Highlights (v3.0 — Parametric WebGL 3D Engine + 150+ Offline Features)
+## Highlights (v3.1 — Calm 5-Angle Voice Capture + WebGL 3D Engine)
 
 ### 1. Mobile-First Native UX (Designed for 95% Mobile Use)
 - Sticky edge-to-edge **3:4 portrait stage** with safe-area insets (`viewport-fit=cover`, `100dvh`)
@@ -12,7 +12,7 @@
 - Fixed **5-tab thumb-zone bottom navigation bar** (`Styles`, `Studio`, `Color`, `Scan`, `Saved`)
 - Multi-touch gestures: **1-finger drag**, **2-finger pinch-to-zoom & twist-to-rotate**, **double-tap reset**, **press-and-hold original peek**, and haptic feedback
 - Responsive desktop upgrade (`>= 1024px`) with sticky side-by-side studio layout
-- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v7)
+- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v8)
 - **Light & Dark studio themes**, **Normal & Compact gallery density**, **Focus mode**, **Command Palette (`Ctrl+K`)**, **14 Keyboard Shortcuts (`?`)**, and full **EN / हिंग्लिश** bilingual UI
 
 ### 2. Built-in 100% Offline Computer Vision & Parametric WebGL 3D Engine
@@ -31,10 +31,12 @@
   - **Strict 2-Stage 3D Workflow**:
     - **Stage 1 (`Bare 3D Head`)**: Inspect the sculpted 360° bare head first with `Show Atlas`, `Wireframe`, `Auto Spin`, and live `Face UV Size` / `UV Shift Y` calibration sliders
     - **Stage 2 (`Apply Hair on 3D →`)**: Locks a `36×48` Z-buffered curved 3D hair shell aligned mathematically from `overlay-meta.json` onto the forehead hairline
-- **Guided Multi-Angle Video Scan** (`5s Quick`, **`10s Full 3D` default**, `15s Ultra`, local video upload with Laplacian sharpness blur filtering keeping the sharpest 14/24 frames, or `2–15` multi-photo upload):
-  - 5-phase guidance: `Front → Left → Right → Up → Down`
-  - Multi-frame consensus face profile (`aggregateScanProfiles`) with median `faceWidth` smoothing
-  - Auto-Turntable playback & angle frame scrubber
+- **Calm 5-Angle Guided Capture Studio + Offline Voice Coach (`v3.1`)**:
+  - **5 Separate Short Clips (`3s` or `4s` each — Default Easy Mode)**: Record or upload `Front`, `Left`, `Right`, `Up`, and `Down` independently at your own pace with thumbnail checkmarks, retake support, and Laplacian sharpness filtering keeping the best 3 frames per angle
+  - **100% Offline Voice Coach (`window.speechSynthesis`)**: Hindi (`hi-IN`) & English (`en-IN`) spoken prompts with `Voice ON/OFF` toggle, big directional arrow banner (`● / ← / → / ↑ / ↓`), upfront plan summary, and calm `3-2-1` prep countdown
+  - **Auto Video Mode**: Equal calm steps — **`10s Calm (2s/angle)`** and **`15s Slow (3s/angle)`** with live 5-step roadmap chips & per-step hold timer
+  - **Gallery Mode**: Full video upload (blur-filtered 24 → sharpest 14 frames) or `2–15` multi-photo upload
+  - Multi-frame consensus face profile (`aggregateScanProfiles`) with median `faceWidth` smoothing, Auto-Turntable playback & angle frame scrubber
 
 ### 3. Multi-Factor Style Recommendation Engine (`recommendation-engine.js`)
 - Weighted scoring across **Face Shape (45%)**, **Height/Width Proportion (25%)**, **Forehead/Fringe Balance (15%)**, and **Jaw Softening (15%)**
