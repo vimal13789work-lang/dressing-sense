@@ -1,0 +1,14 @@
+{
+  "name": "dressing-sense",
+  "version": "1.0.0",
+  "description": "Dressing Sense — Virtual hairstyle try-on studio with 3D face analysis, photo upload, live camera, and short 3D video scan.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

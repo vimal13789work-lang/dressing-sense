@@ -1,0 +1,83 @@
+{
+  "textured-quiff": {
+    "file": "assets/hair-textured-quiff.png",
+    "thumb": "assets/thumb-textured-quiff.jpg",
+    "width": 691,
+    "height": 640,
+    "hairlineY": 0.423,
+    "innerWidth": 0.667,
+    "innerCenterX": 0.499
+  },
+  "classic-sidepart": {
+    "file": "assets/hair-classic-sidepart.png",
+    "thumb": "assets/thumb-classic-sidepart.jpg",
+    "width": 665,
+    "height": 591,
+    "hairlineY": 0.418,
+    "innerWidth": 0.684,
+    "innerCenterX": 0.495
+  },
+  "pompadour-fade": {
+    "file": "assets/hair-pompadour-fade.png",
+    "thumb": "assets/thumb-pompadour-fade.jpg",
+    "width": 738,
+    "height": 736,
+    "hairlineY": 0.443,
+    "innerWidth": 0.668,
+    "innerCenterX": 0.499
+  },
+  "french-crop": {
+    "file": "assets/hair-french-crop.png",
+    "thumb": "assets/thumb-french-crop.jpg",
+    "width": 710,
+    "height": 625,
+    "hairlineY": 0.574,
+    "innerWidth": 0.815,
+    "innerCenterX": 0.492
+  },
+  "curtain-flow": {
+    "file": "assets/hair-curtain-flow.png",
+    "thumb": "assets/thumb-curtain-flow.jpg",
+    "width": 734,
+    "height": 768,
+    "hairlineY": 0.25,
+    "innerWidth": 0.478,
+    "innerCenterX": 0.486
+  },
+  "layered-bob": {
+    "file": "assets/hair-layered-bob.png",
+    "thumb": "assets/thumb-layered-bob.jpg",
+    "width": 657,
+    "height": 768,
+    "hairlineY": 0.216,
+    "innerWidth": 0.473,
+    "innerCenterX": 0.529
+  },
+  "soft-waves": {
+    "file": "assets/hair-soft-waves.png",
+    "thumb": "assets/thumb-soft-waves.jpg",
+    "width": 615,
+    "height": 768,
+    "hairlineY": 0.134,
+    "innerWidth": 0.376,
+    "innerCenterX": 0.5
+  },
+  "curtain-bangs": {
+    "file": "assets/hair-curtain-bangs.png",
+    "thumb": "assets/thumb-curtain-bangs.jpg",
+    "width": 585,
+    "height": 768,
+    "hairlineY": 0.158,
+    "innerWidth": 0.414,
+    "innerCenterX": 0.494
+  },
+  "textured-pixie": {
+    "file": "assets/hair-textured-pixie.png",
+    "thumb": "assets/thumb-textured-pixie.jpg",
+    "width": 646,
+    "height": 768,
+    "hairlineY": 0.477,
+    "innerWidth": 0.656,
+    "innerCenterX": 0.503
+  }
+}

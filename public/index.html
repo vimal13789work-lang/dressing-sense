@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dressing Sense — Virtual Hairstyle Studio &amp; 3D Face Analysis</title>
+  <meta name="description" content="Upload your photo, capture from live camera, or record a quick 3D head-turn scan to analyze your face shape and preview realistic hairstyles matched to you." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%231b1815'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-family='Georgia,serif' font-size='15' font-weight='600' fill='%23f6efe4'%3EDS%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">DS</div>
+      <div class="brand-text">
+        <h1>Dressing Sense</h1>
+        <p data-i18n="tagline">Hair Studio &amp; 3D Face Fit</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <input type="file" id="photoInput" accept="image/*" hidden />
+      <input type="file" id="videoUploadInput" accept="video/*" hidden />
+
+      <button type="button" class="btn btn-primary" id="btnUpload">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span data-i18n="uploadPhoto">Upload Photo</span>
+      </button>
+
+      <button type="button" class="btn btn-outline" id="btnCamera">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span data-i18n="liveCamera">Live Camera</span>
+      </button>
+
+      <button type="button" class="btn btn-outline" id="btnVideoScan">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+        <span data-i18n="videoScan">3D Video Scan</span>
+      </button>
+
+      <button type="button" class="btn btn-ghost btn-lang" id="btnLang" title="Switch language">
+        <span id="langLabel">हिंग्लिश</span>
+      </button>
+
+      <button type="button" class="btn btn-icon" id="btnDownload" title="Download look" aria-label="Download look">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="studio-layout">
+    <!-- Left / Primary Stage -->
+    <section class="stage-column" aria-label="Try-on stage">
+      <div class="stage-toolbar">
+        <div class="demo-switch" role="group" aria-label="Sample portraits">
+          <span class="demo-label" data-i18n="tryDemo">Try sample:</span>
+          <button type="button" class="chip active" id="demoManBtn" data-i18n="men">Men</button>
+          <button type="button" class="chip" id="demoWomanBtn" data-i18n="women">Women</button>
+        </div>
+
+        <div class="stage-toggles">
+          <button type="button" class="chip" id="btnCompare" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg>
+            <span data-i18n="compare">Before / After</span>
+          </button>
+          <button type="button" class="chip" id="btnMesh" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
+            <span data-i18n="faceMesh">3D Mesh</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Portrait Canvas Frame -->
+      <div class="canvas-shell" id="canvasShell">
+        <canvas id="studioCanvas" width="864" height="1152"></canvas>
+
+        <!-- Dropzone overlay during file drag -->
+        <div class="drop-overlay" id="dropOverlay" hidden>
+          <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <p data-i18n="dropHere">Drop your photo here to analyze &amp; auto-style</p>
+        </div>
+
+        <!-- Before / After draggable split line -->
+        <div class="split-divider" id="splitDivider" hidden role="slider" aria-label="Before and after split" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50" tabindex="0">
+          <div class="split-handle" aria-hidden="true">
+            <span>&#9664;</span><span>&#9654;</span>
+          </div>
+          <span class="split-tag split-tag-before" data-i18n="before">Before</span>
+          <span class="split-tag split-tag-after" data-i18n="after">After</span>
+        </div>
+
+        <!-- Status badge inside canvas -->
+        <div class="canvas-badge" id="statusBadge" role="status" aria-live="polite">
+          <span class="badge-dot" aria-hidden="true"></span>
+          <span id="statusText">Analyzing face...</span>
+        </div>
+
+        <!-- Subtle drag hint -->
+        <div class="canvas-hint" id="canvasHint" data-i18n="dragHint">Drag hair to reposition · Scroll to resize</div>
+      </div>
+
+      <!-- 3D Scan Multi-Angle Scrubber (visible after video scan) -->
+      <div class="scan-scrubber" id="scanScrubber" hidden>
+        <div class="scan-scrubber-head">
+          <div>
+            <strong data-i18n="scanReady">3D Head-Turn Preview</strong>
+            <span id="scanAngleReadout" class="scan-angle">Yaw 0° · Pitch 0°</span>
+          </div>
+          <button type="button" class="link-btn" id="btnClearScan" data-i18n="clearScan">Exit 3D View</button>
+        </div>
+        <div class="scan-scrubber-row">
+          <span class="scrubber-end" data-i18n="leftAngle">Left</span>
+          <input type="range" id="scanFrameSlider" min="0" max="0" value="0" aria-label="Scrub 3D head angle" />
+          <span class="scrubber-end" data-i18n="rightAngle">Right</span>
+        </div>
+        <div class="scan-thumbs" id="scanThumbs"></div>
+      </div>
+
+      <!-- Face Analysis Card -->
+      <div class="analysis-card" id="analysisCard">
+        <div class="analysis-main">
+          <div class="analysis-eyebrow">
+            <span data-i18n="faceReport">Face Analysis</span>
+            <span class="engine-label" id="engineLabel">3D Landmarks</span>
+          </div>
+          <div class="analysis-title-row">
+            <h2 id="faceShapeTitle">Oval Face</h2>
+            <span class="best-pick-pill" id="bestPickBadge">Best: Textured Quiff</span>
+          </div>
+          <p class="analysis-reason" id="analysisReason">Balanced forehead and jawline proportions suit almost every modern cut—especially soft height on top.</p>
+        </div>
+        <div class="analysis-metrics">
+          <div class="metric">
+            <span class="metric-label" data-i18n="ratioLabel">Length / Width</span>
+            <strong id="metricRatio">1.38</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label" data-i18n="jawLabel">Jaw Balance</span>
+            <strong id="metricJaw">0.82</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label" data-i18n="poseLabel">Head Pose</span>
+            <strong id="metricPose">0° / 0°</strong>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnAutoFit">
+            <span data-i18n="autoBest">Auto Best Fit</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Fine-Tune Controls -->
+      <div class="controls-card">
+        <div class="controls-tabs" role="tablist" aria-label="Styling adjustments">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="fit" data-i18n="tabFit">Fit &amp; 3D Pose</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="color" data-i18n="tabColor">Hair Shade</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="blend" data-i18n="tabBlend">Blend &amp; Finish</button>
+          <button type="button" class="link-btn reset-btn" id="btnResetFit" data-i18n="reset">Reset</button>
+        </div>
+
+        <div class="tab-panel active" id="panel-fit" role="tabpanel">
+          <div class="slider-grid">
+            <label class="slider-item">
+              <span data-i18n="size">Size</span>
+              <strong id="valScale">100%</strong>
+              <input type="range" id="ctrlScale" min="65" max="155" value="100" />
+            </label>
+            <label class="slider-item">
+              <span data-i18n="vertical">Height (Y)</span>
+              <strong id="valY">0 px</strong>
+              <input type="range" id="ctrlY" min="-140" max="140" value="0" />
+            </label>
+            <label class="slider-item">
+              <span data-i18n="horizontal">Left / Right (X)</span>
+              <strong id="valX">0 px</strong>
+              <input type="range" id="ctrlX" min="-120" max="120" value="0" />
+            </label>
+            <label class="slider-item">
+              <span data-i18n="tilt">Tilt</span>
+              <strong id="valTilt">0°</strong>
+              <input type="range" id="ctrlTilt" min="-25" max="25" value="0" />
+            </label>
+            <label class="slider-item">
+              <span data-i18n="yaw">3D Turn (Yaw)</span>
+              <strong id="valYaw">0°</strong>
+              <input type="range" id="ctrlYaw" min="-35" max="35" value="0" />
+            </label>
+            <div class="slider-item flip-row">
+              <span data-i18n="orientation">Direction</span>
+              <button type="button" class="chip" id="btnFlip" aria-pressed="false" data-i18n="flipH">Flip Horizontal</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="panel-color" role="tabpanel" hidden>
+          <div class="swatch-row" id="swatchRow" role="group" aria-label="Hair color shades"></div>
+          <label class="slider-item single-slider">
+            <span data-i18n="shadeIntensity">Shade Intensity</span>
+            <strong id="valTint">0%</strong>
+            <input type="range" id="ctrlTint" min="0" max="100" value="0" />
+          </label>
+        </div>
+
+        <div class="tab-panel" id="panel-blend" role="tabpanel" hidden>
+          <div class="slider-grid">
+            <label class="slider-item">
+              <span data-i18n="opacity">Opacity</span>
+              <strong id="valOpacity">97%</strong>
+              <input type="range" id="ctrlOpacity" min="40" max="100" value="97" />
+            </label>
+            <label class="slider-item">
+              <span data-i18n="brightness">Brightness</span>
+              <strong id="valBrightness">100%</strong>
+              <input type="range" id="ctrlBrightness" min="65" max="135" value="100" />
+            </label>
+            <label class="slider-item">
+              <span data-i18n="contrast">Contrast</span>
+              <strong id="valContrast">100%</strong>
+              <input type="range" id="ctrlContrast" min="70" max="140" value="100" />
+            </label>
+            <label class="slider-item">
+              <span data-i18n="hairlineSoft">Hairline Feather</span>
+              <strong id="valFeather">28%</strong>
+              <input type="range" id="ctrlFeather" min="0" max="100" value="28" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right / Hairstyle Lookbook Gallery -->
+    <aside class="gallery-column" aria-label="Hairstyle gallery">
+      <div class="gallery-header">
+        <div>
+          <h2 data-i18n="galleryTitle">Choose a Hairstyle</h2>
+          <p data-i18n="gallerySub">Click any photo to apply it directly to your face</p>
+        </div>
+        <span class="gallery-count" id="galleryCount">9 styles</span>
+      </div>
+
+      <div class="filter-tabs" role="tablist" aria-label="Filter hairstyles">
+        <button type="button" class="filter-btn active" role="tab" aria-selected="true" data-filter="best" data-i18n="filterBest">Best Match</button>
+        <button type="button" class="filter-btn" role="tab" aria-selected="false" data-filter="all" data-i18n="filterAll">All</button>
+        <button type="button" class="filter-btn" role="tab" aria-selected="false" data-filter="men" data-i18n="men">Men</button>
+        <button type="button" class="filter-btn" role="tab" aria-selected="false" data-filter="women" data-i18n="women">Women</button>
+      </div>
+
+      <div class="gallery-grid" id="galleryGrid"></div>
+
+      <div class="privacy-note">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span data-i18n="privacyNote">Your photos and video scans stay private on your device. Nothing is uploaded to any server.</span>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Live Camera Modal -->
+  <div class="modal-backdrop" id="cameraModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="cameraModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="cameraModalTitle" data-i18n="cameraTitle">Live Camera Photo</h3>
+          <p data-i18n="cameraSub">Align your face inside the oval guide and look straight ahead</p>
+        </div>
+        <button type="button" class="modal-close" data-close="cameraModal" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="camera-stage">
+        <video id="cameraVideo" autoplay playsinline muted></video>
+        <div class="oval-guide" aria-hidden="true"></div>
+        <div class="countdown-overlay" id="cameraCountdown" hidden>3</div>
+        <div class="camera-error" id="cameraError" role="alert" hidden></div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="btnCameraTimer" data-i18n="timerSnap">3s Timer</button>
+        <button type="button" class="btn btn-primary" id="btnCameraCapture" data-i18n="captureNow">Capture Photo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Short 3D Video Scan Modal -->
+  <div class="modal-backdrop" id="scanModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="scanModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="scanModalTitle" data-i18n="scanTitle">3D Short Video Scan</h3>
+          <p data-i18n="scanSub">Record a 4-second head turn or upload a short clip so styles track your face angles</p>
+        </div>
+        <button type="button" class="modal-close" data-close="scanModal" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="camera-stage">
+        <video id="scanVideo" autoplay playsinline muted></video>
+        <div class="oval-guide scan-guide" id="scanGuide" aria-hidden="true"></div>
+        <div class="scan-prompt-pill" id="scanPromptPill" data-i18n="scanReadyCue">Ready: Look Center &rarr; Left &rarr; Right</div>
+        <div class="scan-progress" id="scanProgress" hidden>
+          <div class="scan-progress-bar" id="scanProgressBar"></div>
+        </div>
+        <div class="camera-error" id="scanError" role="alert" hidden></div>
+      </div>
+
+      <div class="modal-actions modal-actions-split">
+        <button type="button" class="btn btn-outline" id="btnUploadVideo" data-i18n="uploadClip">Upload Short Video</button>
+        <button type="button" class="btn btn-primary" id="btnStartScan" data-i18n="startScan">Start 4s Scan</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
