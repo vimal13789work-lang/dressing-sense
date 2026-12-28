@@ -40,6 +40,10 @@ const state = {
   splitRatio: 0.5,
   peekOriginal: false,
   mode3d: false,
+  hairOn3D: false,
+  spin3dTimer: null,
+  scanCancelled: false,
+  countdownTimer: null,
   lockHair: false,
   brushActive: false,
   brushMode: 'erase',
@@ -149,9 +153,11 @@ function scoreStylesForShape(shapeKey, preferredGender = null) {
 function renderCanvas() {
   if (state.mode3d) {
     const img = state.hairImages.get(state.selectedStyleId);
-    const processed = img ? renderer.getProcessedHairCanvas(state.selectedStyleId, img, state.overlayMeta[state.selectedStyleId], state.adjust) : null;
+    const processed = (state.hairOn3D && img)
+      ? renderer.getProcessedHairCanvas(state.selectedStyleId, img, state.overlayMeta[state.selectedStyleId], state.adjust)
+      : null;
     head3d.showWireframe = state.guides.mesh;
-    head3d.render(canvas, state, processed);
+    head3d.render(canvas, state, processed, { showHairOn3D: state.hairOn3D && state.layers.showHair });
     return;
   }
   renderer.render(canvas, state);
@@ -603,9 +609,15 @@ function renderLookbook() {
 }
 
 function selectStyle(styleId) {
-  if (state.selectedStyleId === styleId) return;
+  const enteringHair3D = state.mode3d && !state.hairOn3D;
+  if (state.selectedStyleId === styleId && !enteringHair3D) return;
   pushHistory();
   state.selectedStyleId = styleId;
+  if (enteringHair3D) {
+    state.hairOn3D = true;
+    head3d.showAtlas = false;
+    updateStage3dCard();
+  }
   state.adjust.offsetX = 0;
   state.adjust.offsetY = 0;
   state.adjust.scale = 100;
@@ -721,6 +733,77 @@ function handleImageFile(file) {
   reader.readAsDataURL(file);
 }
 
+function stop3dSpin() {
+  if (state.spin3dTimer) { clearInterval(state.spin3dTimer); state.spin3dTimer = null; }
+  if ($('btn3dSpin')) {
+    $('btn3dSpin').setAttribute('aria-pressed', 'false');
+    $('btn3dSpin').textContent = 'Auto Spin';
+  }
+}
+
+function updateStage3dCard() {
+  const card = $('stage3dCard');
+  if (!card) return;
+  card.hidden = !state.mode3d;
+  if (!state.mode3d) return;
+  const info = head3d.atlasInfo;
+  const cov = info?.coveragePct ?? 45;
+  const views = info?.viewsUsed ?? (state.scanFrames.length || 1);
+  $('stage3dCov').textContent = `${cov}% Coverage`;
+  if (!state.hairOn3D) {
+    $('stage3dTitle').textContent = 'Step 1: Bare 3D Head Model Ready';
+    $('stage3dMeta').textContent = `${views} sharp view${views === 1 ? '' : 's'} stitched (Yaw ${info?.minYaw ?? 0}° to ${info?.maxYaw ?? 0}°) · Rotate to verify, then apply hair`;
+    $('btnApplyHair3d').textContent = 'Step 2: Apply Hair on 3D →';
+  } else {
+    const st = getActiveStyle();
+    $('stage3dTitle').textContent = `Step 2: ${st.nameEn} on 3D Head`;
+    $('stage3dMeta').textContent = `${views} views · Drag to rotate head & locked hair together`;
+    $('btnApplyHair3d').textContent = 'Show Bare 3D Head';
+  }
+  $('btnToggleAtlas').setAttribute('aria-pressed', String(head3d.showAtlas));
+  $('btnToggleAtlas').textContent = head3d.showAtlas ? 'Back to 3D' : 'Show Atlas';
+  $('btn3dWire').setAttribute('aria-pressed', String(state.guides.mesh));
+  $('btn3dModel').setAttribute('aria-pressed', 'true');
+  $('statusBadge').hidden = true;
+  $('canvasHint').textContent = head3d.showAtlas
+    ? 'Multi-view 3D UV texture atlas stitched offline'
+    : 'Drag to rotate 3D head · Pinch/scroll zoom · Double-tap reset';
+}
+
+function setBuildProgress(pct, text) {
+  const card = $('stage3dCard');
+  const prog = $('build3dProgress');
+  if (!card || !prog) return;
+  card.hidden = false;
+  prog.hidden = pct >= 100;
+  $('build3dBarFill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  $('build3dStepText').textContent = text;
+}
+
+function computeFrameSharpness(c) {
+  const sw = 96;
+  const sh = Math.max(72, Math.round((c.height / Math.max(1, c.width)) * sw));
+  const tmp = document.createElement('canvas');
+  tmp.width = sw; tmp.height = sh;
+  const tx = tmp.getContext('2d', { willReadFrequently: true });
+  tx.drawImage(c, 0, 0, sw, sh);
+  const d = tx.getImageData(0, 0, sw, sh).data;
+  const g = new Float32Array(sw * sh);
+  for (let i = 0; i < sw * sh; i++) {
+    g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  }
+  let sum = 0, sq = 0, n = 0;
+  for (let y = Math.floor(sh * 0.2); y < Math.floor(sh * 0.78); y += 2) {
+    for (let x = Math.floor(sw * 0.2); x < Math.floor(sw * 0.8); x += 2) {
+      const i = y * sw + x;
+      const lap = -4 * g[i] + g[i - 1] + g[i + 1] + g[i - sw] + g[i + sw];
+      sum += lap; sq += lap * lap; n++;
+    }
+  }
+  const mean = n ? sum / n : 0;
+  return n ? Math.max(0, sq / n - mean * mean) : 0;
+}
+
 // 3D Video Scan & Auto-Turntable
 function stopTurntable() {
   if (state.turntableTimer) { clearInterval(state.turntableTimer); state.turntableTimer = null; }
@@ -728,9 +811,23 @@ function stopTurntable() {
 }
 function clearScan() {
   stopTurntable();
+  stop3dSpin();
   state.scanFrames = [];
   state.scanIndex = 0;
+  head3d.clearAtlas();
   $('scanBar').hidden = true;
+}
+function exit3dMode() {
+  stop3dSpin();
+  head3d.showAtlas = false;
+  state.mode3d = false;
+  state.hairOn3D = false;
+  $('btn3dModel').setAttribute('aria-pressed', 'false');
+  $('stage3dCard').hidden = true;
+  $('statusBadge').hidden = state.compareMode === 'quad' || state.compareMode === 'side-by-side';
+  $('canvasHint').textContent = t('touchHint');
+  setStatus(state.lang === 'hi' ? getActiveStyle().nameHi : getActiveStyle().nameEn);
+  renderCanvas();
 }
 function applyScanFrame(idx, keepConsensus = false) {
   const f = state.scanFrames[idx];
@@ -746,26 +843,48 @@ function applyScanFrame(idx, keepConsensus = false) {
   $('scanThumbs').querySelectorAll('.scan-thumb').forEach((n, i) => n.classList.toggle('active', i === idx));
   renderCanvas();
 }
+
 async function ingestScanFrames(urls) {
   if (!urls || !urls.length) { showToast('No frames captured.'); return; }
+  setBuildProgress(18, `1/4 Analyzing ${urls.length} multi-angle frames offline...`);
+  await new Promise((r) => setTimeout(r, 20));
+
   const frames = [];
-  for (const url of urls) {
+  for (let i = 0; i < urls.length; i++) {
     try {
-      const img = await loadImage(url);
+      const img = await loadImage(urls[i]);
       const analysis = analyzeFaceOffline(img, null);
-      frames.push({ dataUrl: url, image: img, analysis });
+      frames.push({ dataUrl: urls[i], image: img, analysis });
     } catch {}
+    if (i % 4 === 0) {
+      setBuildProgress(18 + Math.round(((i + 1) / urls.length) * 42), `1/4 Analyzing frame ${i + 1}/${urls.length}...`);
+    }
   }
-  if (!frames.length) { showToast('Could not read video frames.'); return; }
-  frames.sort((a, b) => a.analysis.yaw - b.analysis.yaw);
+  if (!frames.length) {
+    setBuildProgress(100, '');
+    showToast('Could not read video frames or photos.');
+    return;
+  }
+
+  frames.sort((a, b) => (a.analysis.yaw || 0) - (b.analysis.yaw || 0));
   state.scanFrames = frames;
-  // Multi-frame consensus face profile (stable faceWidth + shape vote across all angles!)
+
+  setBuildProgress(68, '2/4 Computing 3D multi-angle consensus structure...');
+  await new Promise((r) => setTimeout(r, 20));
   const consensus = aggregateScanProfiles(frames);
   if (consensus) {
     state.analysis = consensus;
     const rec = runRecommendationEngine(consensus, state.preferredGender, frames.length);
     state.selectedStyleId = rec.bestPick.id;
   }
+
+  setBuildProgress(86, '3/4 Stitching 1024×768 cylindrical 3D head atlas...');
+  await new Promise((r) => setTimeout(r, 20));
+  head3d.buildAtlas(frames, state.analysis);
+  head3d.showAtlas = false;
+  head3d.reset();
+
+  // Populate angle scrubber strip
   $('scanBar').hidden = false;
   $('scanFrameSlider').max = String(frames.length - 1);
   const strip = $('scanThumbs');
@@ -773,19 +892,46 @@ async function ingestScanFrames(urls) {
   frames.forEach((f, i) => {
     const im = document.createElement('img');
     im.src = f.dataUrl; im.className = 'scan-thumb'; im.alt = `Angle ${i + 1}`;
-    im.addEventListener('click', () => applyScanFrame(i));
+    im.addEventListener('click', () => {
+      head3d.setPose(f.analysis.yaw || 0, f.analysis.pitch || 0);
+      applyScanFrame(i, true);
+    });
     strip.appendChild(im);
   });
-  const mid = frames.reduce((b, c, i, a) => Math.abs(c.analysis.yaw) < Math.abs(a[b].analysis.yaw) ? i : b, 0);
-  applyScanFrame(mid, true);
-  // Switch into interactive 3D rotatable head model right after scan!
+
+  // STAGE 1 FIRST: Always show BARE 3D Head Model BEFORE applying hair!
   state.mode3d = true;
-  $('btn3dModel').setAttribute('aria-pressed', 'true');
-  head3d.reset();
+  state.hairOn3D = false;
+  const mid = frames.reduce((b, c, i, a) => Math.abs(c.analysis.yaw || 0) < Math.abs(a[b].analysis.yaw || 0) ? i : b, 0);
+  applyScanFrame(mid, true);
+
+  setBuildProgress(100, 'Ready');
+  updateStage3dCard();
   renderAllLists();
   renderAnalysisPanel();
   renderCanvas();
-  showToast(`3D Model ready (${frames.length} angles) — drag to rotate!`);
+  showToast(`Bare 3D Head ready (${frames.length} views) — rotate to check, then tap Step 2!`);
+  haptic(18);
+}
+
+async function handleMultiPhotoUpload(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/')).slice(0, 15);
+  if (!files.length) { showToast('Please select 2 or more photos.'); return; }
+  $('scanModal').hidden = true; stopStream(state.scanStream); state.scanStream = null;
+  setBuildProgress(8, `Loading ${files.length} photos offline...`);
+  const urls = [];
+  for (const file of files) {
+    try {
+      const dataUrl = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = (ev) => res(ev.target.result);
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
+      urls.push(dataUrl);
+    } catch {}
+  }
+  await ingestScanFrames(urls);
 }
 
 function stopStream(stream) { stream?.getTracks().forEach((tr) => tr.stop()); }
@@ -821,6 +967,7 @@ function snapVideoFrame(video) {
 }
 async function captureCameraPhoto() {
   if (!state.cameraStream || !$('cameraVideo').videoWidth) return;
+  if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; $('cameraCountdown').hidden = true; }
   $('camFlash').hidden = false;
   setTimeout(() => { $('camFlash').hidden = true; }, 120);
   const url = snapVideoFrame($('cameraVideo'));
@@ -834,11 +981,16 @@ async function captureCameraPhoto() {
 async function openScanModal() {
   $('scanModal').hidden = false;
   $('scanError').hidden = true;
+  $('scanCue').hidden = false;
+  $('scanGuide').hidden = false;
   $('scanProgress').hidden = true;
   $('scanProgressBar').style.width = '0%';
+  state.scanCancelled = false;
   if (!navigator.mediaDevices?.getUserMedia) {
     $('scanError').hidden = false;
-    $('scanError').textContent = 'Camera unavailable — tap Upload Video below to create an offline 3D preview!';
+    $('scanCue').hidden = true;
+    $('scanGuide').hidden = true;
+    $('scanError').textContent = 'Camera unavailable — tap Upload Video or Multi Photos below!';
     return;
   }
   try {
@@ -846,11 +998,14 @@ async function openScanModal() {
     $('scanVideo').srcObject = state.scanStream;
   } catch (e) {
     $('scanError').hidden = false;
-    $('scanError').textContent = `Camera unavailable (${e.name}). You can upload a short clip below.`;
+    $('scanCue').hidden = true;
+    $('scanGuide').hidden = true;
+    $('scanError').textContent = `Camera unavailable (${e.name}). Use Upload Video or Multi Photos below!`;
   }
 }
 function runTimedScan(durationMs = 10000) {
   if (!state.scanStream || !$('scanVideo').videoWidth) return;
+  state.scanCancelled = false;
   $('scanProgress').hidden = false;
   $('scanGuide').classList.add('recording');
   const count = durationMs >= 14000 ? 20 : durationMs >= 9000 ? 15 : 10;
@@ -859,6 +1014,10 @@ function runTimedScan(durationMs = 10000) {
   const t0 = performance.now();
   let next = 0;
   const tick = async () => {
+    if (state.scanCancelled) {
+      $('scanGuide').classList.remove('recording');
+      return;
+    }
     const elap = performance.now() - t0;
     $('scanProgressBar').style.width = `${Math.min(100, (elap / durationMs) * 100)}%`;
     const f = elap / durationMs;
@@ -879,26 +1038,53 @@ function runTimedScan(durationMs = 10000) {
   };
   requestAnimationFrame(tick);
 }
+
 async function handleVideoUpload(file) {
-  if (!file || !file.type.startsWith('video/')) return;
+  if (!file || !file.type.startsWith('video/')) { showToast('Please pick a valid video file.'); return; }
   $('scanModal').hidden = true; stopStream(state.scanStream); state.scanStream = null;
+  setBuildProgress(5, 'Opening video offline & sampling sharp frames...');
+
   const url = URL.createObjectURL(file);
-  const v = document.createElement('video');
-  v.muted = true; v.playsInline = true; v.src = url;
-  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = rej; });
-  const dur = Math.min(v.duration || 4, 12);
-  const urls = [];
-  const off = document.createElement('canvas');
-  off.width = v.videoWidth || 720; off.height = v.videoHeight || 960;
-  const cx = off.getContext('2d');
-  for (let i = 0; i < 7; i++) {
-    v.currentTime = Math.min(dur - 0.05, (i / 6) * dur);
-    await new Promise((r) => { v.onseeked = r; });
-    cx.drawImage(v, 0, 0, off.width, off.height);
-    urls.push(off.toDataURL('image/jpeg', 0.88));
+  try {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.src = url;
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = rej; });
+
+    const dur = Math.min(Math.max(v.duration || 4, 1), 30);
+    const sampleCount = 24;
+    const candidates = [];
+    const off = document.createElement('canvas');
+    off.width = Math.min(720, v.videoWidth || 720);
+    off.height = Math.round(((v.videoHeight || 960) / Math.max(1, v.videoWidth || 720)) * off.width);
+    const cx = off.getContext('2d');
+
+    for (let i = 0; i < sampleCount; i++) {
+      const targetT = Math.min(dur - 0.05, (i / Math.max(1, sampleCount - 1)) * dur);
+      v.currentTime = Math.max(0, targetT);
+      await new Promise((r, rej) => {
+        const tm = setTimeout(r, 900);
+        v.onseeked = () => { clearTimeout(tm); r(); };
+        v.onerror = () => { clearTimeout(tm); rej(new Error('seek error')); };
+      });
+      cx.drawImage(v, 0, 0, off.width, off.height);
+      const sharp = computeFrameSharpness(off);
+      candidates.push({ dataUrl: off.toDataURL('image/jpeg', 0.88), sharp });
+      setBuildProgress(5 + Math.round(((i + 1) / sampleCount) * 12), `Sampling frame ${i + 1}/${sampleCount}...`);
+    }
+
+    // Keep the sharpest 14 frames (drops blurry motion frames!)
+    const kept = candidates
+      .sort((a, b) => b.sharp - a.sharp)
+      .slice(0, 14)
+      .map((c) => c.dataUrl);
+
+    await ingestScanFrames(kept);
+  } catch {
+    setBuildProgress(100, '');
+    showToast('Could not extract frames from that video. Try Multi Photos (2–15)!');
+  } finally {
+    URL.revokeObjectURL(url);
   }
-  URL.revokeObjectURL(url);
-  await ingestScanFrames(urls);
 }
 
 function downloadDataUrl(url, filename) {
@@ -984,22 +1170,60 @@ function bindEvents() {
   $('demoManBtn').addEventListener('click', () => loadDemo('man'));
   $('demoWomanBtn').addEventListener('click', () => loadDemo('woman'));
   $('btn3dModel').addEventListener('click', () => {
-    state.mode3d = !state.mode3d;
-    $('btn3dModel').setAttribute('aria-pressed', String(state.mode3d));
     if (state.mode3d) {
-      head3d.reset();
-      $('statusText').textContent = '3D Head · Drag to rotate';
-      $('canvasHint').textContent = 'Drag to rotate 3D head · Pinch to zoom · Double-tap reset';
-      showToast('3D Head Model active — drag to rotate!');
-    } else {
-      $('canvasHint').textContent = t('touchHint');
-      setStatus(state.lang === 'hi' ? getActiveStyle().nameHi : getActiveStyle().nameEn);
+      exit3dMode();
+      return;
     }
+    if (!head3d.atlasCanvas && state.baseImage && state.analysis) {
+      const frames = state.scanFrames.length ? state.scanFrames : [{ image: state.baseImage, analysis: state.analysis }];
+      head3d.buildAtlas(frames, state.analysis);
+    }
+    head3d.reset();
+    head3d.showAtlas = false;
+    state.mode3d = true;
+    state.hairOn3D = false; // Always show Bare 3D Head FIRST!
+    updateStage3dCard();
+    renderCanvas();
+    showToast('Step 1: Bare 3D Head ready — rotate & tap Step 2 to apply hair!');
+  });
+  $('btnApplyHair3d').addEventListener('click', () => {
+    state.hairOn3D = !state.hairOn3D;
+    head3d.showAtlas = false;
+    updateStage3dCard();
+    renderCanvas();
+    showToast(state.hairOn3D ? 'Step 2: Hairstyle locked to 3D head!' : 'Showing Bare 3D Head');
+    haptic(12);
+  });
+  $('btnToggleAtlas').addEventListener('click', () => {
+    head3d.showAtlas = !head3d.showAtlas;
+    updateStage3dCard();
     renderCanvas();
   });
+  $('btn3dWire').addEventListener('click', () => {
+    state.guides.mesh = !state.guides.mesh;
+    syncSliders();
+    updateStage3dCard();
+    renderCanvas();
+  });
+  $('btn3dSpin').addEventListener('click', () => {
+    if (state.spin3dTimer) {
+      stop3dSpin();
+      return;
+    }
+    let dir = 1;
+    $('btn3dSpin').setAttribute('aria-pressed', 'true');
+    $('btn3dSpin').textContent = 'Stop Spin';
+    state.spin3dTimer = setInterval(() => {
+      head3d.nudge(0.055 * dir, 0);
+      if (head3d.rotY >= 0.78 || head3d.rotY <= -0.78) dir *= -1;
+      renderCanvas();
+    }, 40);
+  });
+  $('btnRebuild3d').addEventListener('click', openScanModal);
+  $('btnExit3d').addEventListener('click', exit3dMode);
+
   $('btnCompareCycle').addEventListener('click', () => {
-    state.mode3d = false;
-    $('btn3dModel').setAttribute('aria-pressed', 'false');
+    if (state.mode3d) exit3dMode();
     const modes = ['single', 'split-h', 'side-by-side', 'quad'];
     setCompareMode(modes[(modes.indexOf(state.compareMode) + 1) % modes.length]);
   });
@@ -1008,6 +1232,7 @@ function bindEvents() {
   $('btnPeek').addEventListener('pointerdown', peekStart);
   $('btnPeek').addEventListener('pointerup', peekEnd);
   $('btnPeek').addEventListener('pointerleave', peekEnd);
+  $('btnPeek').addEventListener('pointercancel', peekEnd);
   $('btnMeshQuick').addEventListener('click', () => { state.guides.mesh = !state.guides.mesh; syncSliders(); renderCanvas(); });
   $('btnFocus').addEventListener('click', () => {
     const on = document.body.classList.toggle('focus-mode');
@@ -1208,8 +1433,8 @@ function bindEvents() {
   });
 
   // 3D scan controls
-  $('scanFrameSlider').addEventListener('input', (e) => applyScanFrame(Number(e.target.value)));
-  $('btnClearScan').addEventListener('click', clearScan);
+  $('scanFrameSlider').addEventListener('input', (e) => applyScanFrame(Number(e.target.value), true));
+  $('btnClearScan').addEventListener('click', () => { clearScan(); exit3dMode(); });
   $('btnTurntable').addEventListener('click', () => {
     if (state.turntableTimer) { stopTurntable(); return; }
     if (!state.scanFrames.length) return;
@@ -1218,23 +1443,39 @@ function bindEvents() {
     state.turntableTimer = setInterval(() => {
       let next = state.scanIndex + dir;
       if (next >= state.scanFrames.length || next < 0) { dir *= -1; next = state.scanIndex + dir; }
-      applyScanFrame(Math.max(0, Math.min(state.scanFrames.length - 1, next)));
+      applyScanFrame(Math.max(0, Math.min(state.scanFrames.length - 1, next)), true);
     }, 320);
   });
 
   // Camera & Scan Modals
-  $('btnCamFlip').addEventListener('click', () => { state.cameraFacing = state.cameraFacing === 'user' ? 'environment' : 'user'; openCamera(); });
+  $('btnCamFlip').addEventListener('click', () => {
+    if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; $('cameraCountdown').hidden = true; }
+    state.cameraFacing = state.cameraFacing === 'user' ? 'environment' : 'user';
+    openCamera();
+  });
   $('btnCamGrid').addEventListener('click', () => { $('camGrid').hidden = !$('camGrid').hidden; });
   $('btnCamTimer').addEventListener('click', () => {
     if (!state.cameraStream) return;
+    if (state.countdownTimer) clearInterval(state.countdownTimer);
     let c = 3; $('cameraCountdown').hidden = false; $('cameraCountdown').textContent = '3';
-    const iv = setInterval(() => { c--; if (c <= 0) { clearInterval(iv); $('cameraCountdown').hidden = true; captureCameraPhoto(); } else $('cameraCountdown').textContent = String(c); }, 850);
+    state.countdownTimer = setInterval(() => {
+      c--;
+      if (c <= 0) {
+        clearInterval(state.countdownTimer); state.countdownTimer = null;
+        $('cameraCountdown').hidden = true; captureCameraPhoto();
+      } else $('cameraCountdown').textContent = String(c);
+    }, 850);
   });
   $('btnCameraCapture').addEventListener('click', captureCameraPhoto);
   $('btnStartScan').addEventListener('click', () => runTimedScan(10000));
   $('btnScan5s').addEventListener('click', () => runTimedScan(5000));
   $('btnScan15s').addEventListener('click', () => runTimedScan(15000));
   $('btnUploadVideo').addEventListener('click', () => $('videoUploadInput').click());
+  $('btnUploadMultiPhotos').addEventListener('click', () => $('multiPhotoInput').click());
+  $('multiPhotoInput').addEventListener('change', (e) => {
+    if (e.target.files?.length) handleMultiPhotoUpload(e.target.files);
+    e.target.value = '';
+  });
   $('videoUploadInput').addEventListener('change', (e) => { if (e.target.files?.[0]) handleVideoUpload(e.target.files[0]); e.target.value = ''; });
 
   // Settings / Backup / Modals
@@ -1244,7 +1485,9 @@ function bindEvents() {
   $('densCompactBtn').addEventListener('click', () => applyDensity('compact'));
   $('btnExportJson').addEventListener('click', () => {
     const blob = new Blob([storage.exportAll()], { type: 'application/json' });
-    downloadDataUrl(URL.createObjectURL(blob), 'dressing-sense-backup.json');
+    const objUrl = URL.createObjectURL(blob);
+    downloadDataUrl(objUrl, 'dressing-sense-backup.json');
+    setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
   });
   $('btnImportJson').addEventListener('click', () => $('importJsonInput').click());
   $('importJsonInput').addEventListener('change', (e) => {
@@ -1254,8 +1497,9 @@ function bindEvents() {
       storage.importAll(txt);
       state.lookbook = storage.getLookbook();
       state.favorites = storage.getFavorites();
-      renderLookbook(); renderGallery(); showToast('Backup restored offline!');
-    }).catch(() => showToast('Invalid backup file.'));
+      state.recent = storage.getRecent();
+      renderLookbook(); renderGallery(); renderRecent(); showToast('Backup restored offline!');
+    }).catch(() => showToast('Invalid backup file.')).finally(() => { e.target.value = ''; });
   });
   $('btnWipeData').addEventListener('click', () => {
     storage.clearAll();
@@ -1270,8 +1514,14 @@ function bindEvents() {
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => {
     const id = b.dataset.close;
     $(id).hidden = true;
-    if (id === 'cameraModal') { stopStream(state.cameraStream); state.cameraStream = null; }
-    if (id === 'scanModal') { stopStream(state.scanStream); state.scanStream = null; }
+    if (id === 'cameraModal') {
+      if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; $('cameraCountdown').hidden = true; }
+      stopStream(state.cameraStream); state.cameraStream = null;
+    }
+    if (id === 'scanModal') {
+      state.scanCancelled = true;
+      stopStream(state.scanStream); state.scanStream = null;
+    }
   }));
 
   // Drag-and-drop & clipboard paste
@@ -1279,8 +1529,15 @@ function bindEvents() {
   canvasShell.addEventListener('dragleave', () => { $('dropOverlay').hidden = true; });
   canvasShell.addEventListener('drop', (e) => {
     e.preventDefault(); $('dropOverlay').hidden = true;
-    const f = e.dataTransfer?.files?.[0];
-    if (f) { if (f.type.startsWith('video/')) handleVideoUpload(f); else handleImageFile(f); }
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (!files.length) return;
+    if (files.length > 1) {
+      handleMultiPhotoUpload(files);
+    } else if (files[0].type.startsWith('video/')) {
+      handleVideoUpload(files[0]);
+    } else {
+      handleImageFile(files[0]);
+    }
   });
   window.addEventListener('paste', (e) => {
     const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith('image/'));
@@ -1302,8 +1559,14 @@ function bindEvents() {
 
     const now = Date.now();
     if (state.activePointers.size === 0 && now - state.lastTapAt < 280) {
-      state.adjust.offsetX = 0; state.adjust.offsetY = 0; state.adjust.scale = 100; state.adjust.tilt = 0;
-      syncSliders(); renderCanvas(); showToast('Fit centered');
+      if (state.mode3d) {
+        head3d.reset();
+        renderCanvas();
+        showToast('3D view reset');
+      } else {
+        state.adjust.offsetX = 0; state.adjust.offsetY = 0; state.adjust.scale = 100; state.adjust.tilt = 0;
+        syncSliders(); renderCanvas(); showToast('Fit centered');
+      }
     }
     state.lastTapAt = now;
 
@@ -1315,6 +1578,7 @@ function bindEvents() {
         angle: Math.atan2(p2.y - p1.y, p2.x - p1.x),
         scale: state.adjust.scale,
         tilt: state.adjust.tilt,
+        zoom: head3d.zoom,
       };
     } else if (state.activePointers.size === 1) {
       state.dragStart = { x: e.clientX, y: e.clientY, ox: state.adjust.offsetX, oy: state.adjust.offsetY };
@@ -1328,7 +1592,7 @@ function bindEvents() {
       renderCanvas();
       return;
     }
-    if (!state.activePointers.has(e.pointerId) || state.lockHair) return;
+    if (!state.activePointers.has(e.pointerId) || (state.lockHair && !state.mode3d)) return;
     state.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (state.activePointers.size === 2 && state.pinchStart) {
@@ -1336,7 +1600,7 @@ function bindEvents() {
       const d = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
       if (state.mode3d) {
-        head3d.zoom = Math.max(0.75, Math.min(1.45, d / Math.max(state.pinchStart.dist, 1)));
+        head3d.zoom = Math.max(0.75, Math.min(1.55, (state.pinchStart.zoom || 1) * (d / Math.max(state.pinchStart.dist, 1))));
       } else {
         state.adjust.scale = Math.max(60, Math.min(160, Math.round(state.pinchStart.scale * (d / Math.max(state.pinchStart.dist, 1)))));
         state.adjust.tilt = Math.max(-30, Math.min(30, Math.round(state.pinchStart.tilt + ((ang - state.pinchStart.angle) * 180) / Math.PI)));

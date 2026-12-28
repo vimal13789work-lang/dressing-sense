@@ -226,6 +226,24 @@ body.focus-mode .panel-section, body.focus-mode .quick-strip { display: none; }
   max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
+/* 2-Stage Offline 3D Head Builder Card */
+.stage3d-card {
+  background: var(--surface); border: 1.5px solid var(--accent); border-radius: 16px;
+  padding: 11px 12px; display: flex; flex-direction: column; gap: 9px; box-shadow: var(--shadow);
+}
+.stage3d-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.stage3d-head strong { display: block; font-size: 13px; color: var(--ink); line-height: 1.25; }
+.stage3d-sub { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.stage3d-pill {
+  padding: 3px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+  background: var(--success-soft); color: var(--success); white-space: nowrap; flex-shrink: 0;
+}
+.build3d-progress { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--accent); }
+.build3d-bar { width: 100%; height: 7px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.build3d-bar i { display: block; height: 100%; width: 0%; background: var(--accent); transition: width 0.16s ease; }
+.stage3d-actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.stage3d-cta { font-weight: 700; padding: 6px 12px; }
+
 /* 3D Scan Scrubber */
 .scan-bar {
   background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px;

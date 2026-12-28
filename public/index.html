@@ -16,6 +16,7 @@
 <body>
   <!-- Hidden file inputs -->
   <input type="file" id="photoInput" accept="image/*" hidden />
+  <input type="file" id="multiPhotoInput" accept="image/*" multiple hidden />
   <input type="file" id="videoUploadInput" accept="video/*" hidden />
   <input type="file" id="importJsonInput" accept="application/json,.json" hidden />
 
@@ -122,6 +123,29 @@
 
       <!-- Quick Swipeable Mobile Hairstyle Strip (always accessible right under your face!) -->
       <div class="quick-strip" id="quickStrip" aria-label="Quick hairstyle switcher"></div>
+
+      <!-- 2-Stage Offline 3D Head Builder Card -->
+      <div class="stage3d-card" id="stage3dCard" hidden>
+        <div class="stage3d-head">
+          <div>
+            <strong id="stage3dTitle">Step 1: Bare 3D Head Model Ready</strong>
+            <span class="stage3d-sub" id="stage3dMeta">0 views stitched · 100% offline</span>
+          </div>
+          <span class="stage3d-pill" id="stage3dCov">0% Coverage</span>
+        </div>
+        <div class="build3d-progress" id="build3dProgress" hidden>
+          <div class="build3d-bar"><i id="build3dBarFill"></i></div>
+          <span id="build3dStepText">Analyzing frames offline...</span>
+        </div>
+        <div class="stage3d-actions" id="stage3dActions">
+          <button type="button" class="mini-chip mini-chip-accent stage3d-cta" id="btnApplyHair3d">Step 2: Apply Hair on 3D →</button>
+          <button type="button" class="mini-chip" id="btnToggleAtlas" aria-pressed="false">Show Atlas</button>
+          <button type="button" class="mini-chip" id="btn3dWire" aria-pressed="false">Wireframe</button>
+          <button type="button" class="mini-chip" id="btn3dSpin" aria-pressed="false">Auto Spin</button>
+          <button type="button" class="mini-chip" id="btnRebuild3d">Rebuild</button>
+          <button type="button" class="mini-chip" id="btnExit3d">Exit 3D</button>
+        </div>
+      </div>
 
       <!-- 3D Scan Scrubber Bar (shown when a video scan is active) -->
       <div class="scan-bar" id="scanBar" hidden>
@@ -580,6 +604,7 @@
       </div>
       <div class="modal-actions modal-actions-wrap">
         <button type="button" class="mini-chip" id="btnUploadVideo">Upload Video</button>
+        <button type="button" class="mini-chip" id="btnUploadMultiPhotos">Multi Photos (2–15)</button>
         <button type="button" class="mini-chip" id="btnScan5s">5s Quick</button>
         <button type="button" class="mini-chip mini-chip-accent" id="btnStartScan">10s Full 3D</button>
         <button type="button" class="mini-chip" id="btnScan15s">15s Ultra</button>
