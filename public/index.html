@@ -137,6 +137,14 @@
           <div class="build3d-bar"><i id="build3dBarFill"></i></div>
           <span id="build3dStepText">Analyzing frames offline...</span>
         </div>
+        <div class="face3d-props-row" id="face3dPropsRow">
+          <span class="det-chip" id="f3dIdCode">DS-OVL</span>
+          <span class="det-chip" id="f3dSummary">Oval · Jaw 80%</span>
+        </div>
+        <div class="control-grid" id="stage3dAlignGrid">
+          <label class="ctrl-row"><span>Face UV Size</span><strong id="vUvScale">100%</strong><input type="range" id="cUvScale" min="78" max="130" value="100" /></label>
+          <label class="ctrl-row"><span>UV Shift Y</span><strong id="vUvY">0</strong><input type="range" id="cUvY" min="-20" max="20" value="0" /></label>
+        </div>
         <div class="stage3d-actions" id="stage3dActions">
           <button type="button" class="mini-chip mini-chip-accent stage3d-cta" id="btnApplyHair3d">Step 2: Apply Hair on 3D →</button>
           <button type="button" class="mini-chip" id="btnToggleAtlas" aria-pressed="false">Show Atlas</button>

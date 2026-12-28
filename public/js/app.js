@@ -749,15 +749,19 @@ function updateStage3dCard() {
   const info = head3d.atlasInfo;
   const cov = info?.coveragePct ?? 45;
   const views = info?.viewsUsed ?? (state.scanFrames.length || 1);
-  $('stage3dCov').textContent = `${cov}% Coverage`;
+  const eng = info?.engine || (head3d.glReady ? 'WebGL 3D' : '3D');
+  $('stage3dCov').textContent = `${eng} · ${cov}%`;
+  if ($('f3dIdCode')) $('f3dIdCode').textContent = info?.idCode || 'DS-3D';
+  if ($('f3dSummary')) $('f3dSummary').textContent = info?.summaryLabel || 'Face morphed';
+  if ($('stage3dAlignGrid')) $('stage3dAlignGrid').hidden = state.hairOn3D;
   if (!state.hairOn3D) {
-    $('stage3dTitle').textContent = 'Step 1: Bare 3D Head Model Ready';
-    $('stage3dMeta').textContent = `${views} sharp view${views === 1 ? '' : 's'} stitched (Yaw ${info?.minYaw ?? 0}° to ${info?.maxYaw ?? 0}°) · Rotate to verify, then apply hair`;
+    $('stage3dTitle').textContent = 'Step 1: Bare 3D Face Model Ready';
+    $('stage3dMeta').textContent = `${views} view${views === 1 ? '' : 's'} morphed into 360° head · Spin to inspect, adjust UV if needed, then apply hair`;
     $('btnApplyHair3d').textContent = 'Step 2: Apply Hair on 3D →';
   } else {
     const st = getActiveStyle();
     $('stage3dTitle').textContent = `Step 2: ${st.nameEn} on 3D Head`;
-    $('stage3dMeta').textContent = `${views} views · Drag to rotate head & locked hair together`;
+    $('stage3dMeta').textContent = `${views} view${views === 1 ? '' : 's'} · Drag to rotate 360° with Z-buffered hair shell`;
     $('btnApplyHair3d').textContent = 'Show Bare 3D Head';
   }
   $('btnToggleAtlas').setAttribute('aria-pressed', String(head3d.showAtlas));
@@ -1221,6 +1225,18 @@ function bindEvents() {
   });
   $('btnRebuild3d').addEventListener('click', openScanModal);
   $('btnExit3d').addEventListener('click', exit3dMode);
+  $('cUvScale')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    $('vUvScale').textContent = `${v}%`;
+    head3d.setCalibration({ scale: v });
+    renderCanvas();
+  });
+  $('cUvY')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    $('vUvY').textContent = String(v);
+    head3d.setCalibration({ offsetY: v });
+    renderCanvas();
+  });
 
   $('btnCompareCycle').addEventListener('click', () => {
     if (state.mode3d) exit3dMode();
