@@ -76,6 +76,8 @@
         </div>
 
         <div class="chip-row">
+          <button type="button" class="mini-chip mini-chip-magic" id="btnAutoMagic" title="1-Tap Auto Style, Color, Lighting &amp; Grooming">Auto Magic</button>
+          <button type="button" class="mini-chip" id="btnOpenAutoPanel" title="105 Automatic Features">105 Auto</button>
           <button type="button" class="mini-chip" id="btn3dModel" aria-pressed="false">3D Model</button>
           <button type="button" class="mini-chip" id="btnCompareCycle" aria-pressed="false">
             <span data-i18n="compare">Compare</span>
@@ -749,6 +751,41 @@
         <div><kbd>Ctrl+K</kbd> Command Palette</div>
         <div><kbd>Arrows</kbd> Nudge Hair (Shift=10px)</div>
         <div><kbd>Esc</kbd> Close Modal</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auto-Studio Intelligence Modal (105 Automatic Features) -->
+  <div class="modal-backdrop" id="autoModal" hidden>
+    <div class="modal-dialog auto-dialog" role="dialog" aria-modal="true" aria-labelledby="autoModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="autoModalTitle">Auto Studio · 105 Features</h3>
+          <p class="modal-sub">100% offline rule engine — toggle any category</p>
+        </div>
+        <button type="button" class="modal-close" data-close="autoModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body auto-body">
+        <div>
+          <p class="auto-section-title">Occasion Mode</p>
+          <div class="auto-chip-row" id="autoOccasionRow"></div>
+        </div>
+        <div>
+          <p class="auto-section-title">Active Categories (Toggle ON / OFF)</p>
+          <div class="auto-cat-grid" id="autoCatGrid"></div>
+        </div>
+        <div class="auto-summary-box" id="autoSummaryBox">
+          Tap <strong>Apply Auto Magic</strong> to automatically align hair, match color &amp; lighting, pair beard/glasses, apply bokeh, and fill Top-4 comparison slots.
+        </div>
+        <div>
+          <p class="auto-section-title" id="autoFeatCountLabel">All 105 Automatic Features</p>
+          <input type="search" class="auto-feature-search" id="autoFeatureSearch" placeholder="Search 105 auto features…" />
+          <div class="auto-feature-list" id="autoFeatureList"></div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="mini-chip" id="btnAutoResetAll">Enable All</button>
+        <button type="button" class="mini-chip mini-chip-magic" id="btnApplyAutoNow">Apply Auto Magic</button>
       </div>
     </div>
   </div>

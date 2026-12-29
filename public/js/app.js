@@ -7,6 +7,7 @@ import { initMediaPipe, isMediaPipeReady, enrichAnalysisWithMediaPipe } from './
 import { StudioRenderer } from './renderer.js';
 import { OfflineHead3D } from './head3d.js';
 import { runRecommendationEngine, aggregateScanProfiles } from './recommendation-engine.js';
+import { AUTO_CATEGORIES, AUTO_OCCASIONS, AUTO_FEATURES, computeAutoPilot } from './auto-studio.js';
 import { I18N } from './i18n.js';
 import { storage, HistoryStack } from './storage.js';
 
@@ -48,6 +49,9 @@ const state = {
   voiceGuide: (() => { try { return localStorage.getItem('ds_voice_guide') !== '0'; } catch { return true; } })(),
   autoSaveScan: (() => { try { return localStorage.getItem('ds_auto_save_scan') !== '0'; } catch { return true; } })(),
   camAutoSnap: (() => { try { return localStorage.getItem('ds_cam_auto_snap') !== '0'; } catch { return true; } })(),
+  autoOccasion: 'auto',
+  autoEnabledCats: (() => { try { return JSON.parse(localStorage.getItem('ds_auto_cats') || '{}'); } catch { return {}; } })(),
+  lastAutoSummary: null,
   scanTab: 'clips',
   clipDurationSec: 3,
   activeAngleIdx: 0,
@@ -1775,8 +1779,105 @@ function exportLook() {
   showToast(`Saved ${state.exportFormat.toUpperCase()} (${state.exportScale}×)`);
 }
 
+function runAutoMagic(occasion = state.autoOccasion || 'auto') {
+  if (!state.baseImage || !state.analysis) {
+    showToast('Load a photo first to run Auto Magic.');
+    return;
+  }
+  state.autoOccasion = occasion;
+  pushHistory();
+  const plan = computeAutoPilot({
+    imgEl: state.baseImage,
+    analysis: state.analysis,
+    preferredGender: state.preferredGender,
+    occasion,
+    enabledCats: state.autoEnabledCats,
+  });
+
+  state.selectedStyleId = plan.selectedStyleId;
+  state.quadSlots = plan.quadSlots;
+  Object.assign(state.adjust, plan.adjustPatch);
+  Object.assign(state.layers, plan.layersPatch);
+  Object.assign(state.photo, plan.photoPatch);
+  if (state.mode3d && head3d.atlasCanvas) {
+    head3d.setCalibration({ scale: plan.calibration3d.scale, offsetY: plan.calibration3d.offsetY });
+  }
+  if ($('saveName')) $('saveName').value = plan.smartLookName;
+
+  state.lastAutoSummary = plan;
+  syncAllUI();
+  renderCanvas();
+  renderAutoModal();
+  const style = getActiveStyle();
+  showToast(`Auto Magic: ${style.nameEn} · ${plan.fired.length} rules applied!`);
+  haptic(16);
+}
+
+function renderAutoModal() {
+  const occBox = $('autoOccasionRow');
+  const catGrid = $('autoCatGrid');
+  const listBox = $('autoFeatureList');
+  if (!occBox || !catGrid || !listBox) return;
+
+  const isHi = state.lang === 'hi';
+  occBox.innerHTML = '';
+  AUTO_OCCASIONS.forEach((o) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'mini-chip' + (state.autoOccasion === o.id ? ' active' : '');
+    b.textContent = isHi ? o.labelHi : o.labelEn;
+    b.addEventListener('click', () => {
+      state.autoOccasion = o.id;
+      runAutoMagic(o.id);
+    });
+    occBox.appendChild(b);
+  });
+
+  catGrid.innerHTML = '';
+  let activeCount = 0;
+  AUTO_CATEGORIES.forEach((cat) => {
+    const checked = state.autoEnabledCats[cat.id] !== false;
+    const catCount = AUTO_FEATURES.filter((f) => f.cat === cat.id).length;
+    if (checked) activeCount += catCount;
+    const lbl = document.createElement('label');
+    lbl.className = 'auto-cat-item';
+    lbl.innerHTML = `<span>${isHi ? cat.labelHi : cat.labelEn} (${catCount})</span><input type="checkbox" ${checked ? 'checked' : ''} />`;
+    lbl.querySelector('input').addEventListener('change', (e) => {
+      state.autoEnabledCats[cat.id] = e.target.checked;
+      try { localStorage.setItem('ds_auto_cats', JSON.stringify(state.autoEnabledCats)); } catch {}
+      renderAutoModal();
+    });
+    catGrid.appendChild(lbl);
+  });
+
+  const sumBox = $('autoSummaryBox');
+  if (sumBox && state.lastAutoSummary) {
+    const p = state.lastAutoSummary;
+    const alertHtml = p.alerts.length
+      ? `<ul class="auto-alert-list">${p.alerts.map((al) => `<li>${al}</li>`).join('')}</ul>`
+      : '';
+    sumBox.innerHTML = `<strong>Applied: ${p.smartLookName}</strong><br/>${p.fired.slice(0, 4).join(' · ')} (${activeCount}/${p.totalCount} active)${alertHtml}`;
+  }
+
+  const q = ($('autoFeatureSearch')?.value || '').trim().toLowerCase();
+  const filtered = AUTO_FEATURES.filter((f) => !q || f.name.toLowerCase().includes(q) || f.cat.toLowerCase().includes(q));
+  if ($('autoFeatCountLabel')) {
+    $('autoFeatCountLabel').textContent = `Showing ${filtered.length} / ${AUTO_FEATURES.length} Automatic Features (${activeCount} ON)`;
+  }
+  listBox.innerHTML = '';
+  filtered.forEach((f) => {
+    const on = state.autoEnabledCats[f.cat] !== false;
+    const row = document.createElement('div');
+    row.className = 'auto-feat-row' + (on ? '' : ' off');
+    row.innerHTML = `<span class="auto-feat-dot">${on ? '✓' : '–'}</span><span>${f.name}</span>`;
+    listBox.appendChild(row);
+  });
+}
+
 function buildCommands() {
   const cmds = [
+    { label: 'Run Auto Magic (105 Auto Rules)', hint: 'Auto', run: () => runAutoMagic() },
+    { label: 'Open 105 Auto Features Panel', hint: 'Auto', run: () => { renderAutoModal(); $('autoModal').hidden = false; } },
     { label: 'Upload Photo (Offline)', hint: 'Input', run: () => $('photoInput').click() },
     { label: 'Open Live Camera', hint: 'Input', run: openCamera },
     { label: 'Open 3D Video Scan', hint: 'Input', run: openScanModal },
@@ -1845,6 +1946,16 @@ function bindEvents() {
   // Stage quick actions
   $('demoManBtn').addEventListener('click', () => loadDemo('man'));
   $('demoWomanBtn').addEventListener('click', () => loadDemo('woman'));
+  $('btnAutoMagic').addEventListener('click', () => runAutoMagic());
+  $('btnOpenAutoPanel').addEventListener('click', () => { renderAutoModal(); $('autoModal').hidden = false; });
+  $('btnApplyAutoNow').addEventListener('click', () => { runAutoMagic(); $('autoModal').hidden = true; });
+  $('btnAutoResetAll').addEventListener('click', () => {
+    state.autoEnabledCats = {};
+    try { localStorage.removeItem('ds_auto_cats'); } catch {}
+    renderAutoModal();
+    showToast('All 105 auto features enabled!');
+  });
+  $('autoFeatureSearch').addEventListener('input', renderAutoModal);
   $('btn3dModel').addEventListener('click', async () => {
     if (state.mode3d) {
       exit3dMode();

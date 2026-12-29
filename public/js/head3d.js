@@ -613,7 +613,7 @@ export class OfflineHead3D {
       const userOp = (state.adjust.opacity || 97) / 100;
       const s = 1.0 + ((state.adjust.scale || 100) - 100) * 0.0022;
       const sy = ((state.adjust.offsetY || 0) / 1152) * -0.45;
-      const hairModel = mat4Mul(mat4Translate(0, sy, 0), mat4Scale(s, s, s));
+      const hairModel = mat4Mul(mat4Translate(0, sy, 0.015), mat4Scale(s, s, s * 1.048));
       const hairMVP = mat4Mul(mvp, hairModel);
       gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMVP'), false, hairMVP);
       gl.uniform1f(gl.getUniformLocation(this.program, 'uIsHair'), 1.0);
@@ -1023,8 +1023,8 @@ function buildMediaPipeFaceGeometry(gl, lm, imgW, imgH, morph = null) {
     // Layer true MediaPipe 3D nose/brow/cheek/lip relief gently on top of the skull
     const reliefZ = -(pz - cz) * scale * 0.36;
     // Tuck upper forehead & outer oval rim back so curved hair shell drapes cleanly OVER forehead!
-    const foreheadTuck = y > 0.22 ? Math.min(0.065, (y - 0.22) * 0.14) : 0.0;
-    const edgeTuck = isOval ? -0.065 : 0.022;
+    const foreheadTuck = y > 0.14 ? Math.min(0.088, (y - 0.14) * 0.16) : 0.0;
+    const edgeTuck = isOval ? -0.072 : 0.020;
     return [x, y, skullZ + reliefZ + edgeTuck - foreheadTuck];
   };
 
@@ -1186,13 +1186,13 @@ function bakeMultiViewFaceTexture(primary, allFrames) {
     mask.width = cw;
     mask.height = ch;
     const mctx = mask.getContext('2d');
-    mctx.filter = 'blur(24px)';
+    mctx.filter = 'blur(28px)';
     mctx.fillStyle = '#000';
     mctx.beginPath();
     FACE_OVAL.forEach((idx, k) => {
-      // Inset slightly (0.945) so feathered edge fades to 0 strictly before the hard mesh rim
-      const vx = ox + (pLm[idx].x * cw - ox) * 0.945;
-      const vy = oy + (pLm[idx].y * ch - oy) * 0.945;
+      // Inset slightly (0.918) so feathered edge fades to 0 strictly before the hard mesh rim
+      const vx = ox + (pLm[idx].x * cw - ox) * 0.918;
+      const vy = oy + (pLm[idx].y * ch - oy) * 0.918;
       if (k === 0) mctx.moveTo(vx, vy);
       else mctx.lineTo(vx, vy);
     });

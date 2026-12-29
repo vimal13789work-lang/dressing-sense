@@ -4,15 +4,16 @@
 
 > **Strict Offline Guarantee:** Every HTTP `POST` upload is rejected with `405`, and a strict Content-Security-Policy (`default-src 'self'; connect-src 'self'; img-src 'self' data: blob:`) prevents your photos or video scans from ever leaving your device.
 
-## Highlights (v4.1 — MediaPipe 478 3D + Feathered Blend + Instant Auto-Save Cameras)
+## Highlights (v5.0 — 105 Automatic Features + MediaPipe 478 3D + Instant Auto-Save)
 
 ### 1. Mobile-First Native UX (Designed for 95% Mobile Use)
 - Sticky edge-to-edge **3:4 portrait stage** with safe-area insets (`viewport-fit=cover`, `100dvh`)
+- **1-Tap `Auto Magic`** + **`105 Auto` Engine Panel** (`auto-studio.js`): 8 toggleable categories (`Face & Pose`, `Hair Fit`, `Color & Ombre`, `Lighting & Blend`, `Grooming & Layers`, `Photo Studio`, `3D & Camera`, `Smart UX`) + 6 Occasion Modes (`Best Auto`, `Office`, `Wedding`, `Party`, `Daily`, `Minimal`)
 - **Horizontal swipeable quick hairstyle carousel** directly beneath your face
 - Fixed **5-tab thumb-zone bottom navigation bar** (`Styles`, `Studio`, `Color`, `Scan`, `Saved`)
 - Multi-touch gestures: **1-finger drag**, **2-finger pinch-to-zoom & twist-to-rotate**, **double-tap reset**, **press-and-hold original peek**, and haptic feedback
 - Responsive desktop upgrade (`>= 1024px`) with sticky side-by-side studio layout
-- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v11)
+- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v12)
 - **Light & Dark studio themes**, **Normal & Compact gallery density**, **Focus mode**, **Command Palette (`Ctrl+K`)**, **14 Keyboard Shortcuts (`?`)**, and full **EN / हिंग्लिश** bilingual UI
 
 ### 2. Self-Hosted 100% Offline MediaPipe 478-Landmark & WebGL 3D Engine
@@ -71,10 +72,11 @@ server.js                         # Hardened static offline HTTP server (CSP + 4
 public/
   index.html                      # Mobile-first shell + strict CSP meta
   styles.css                      # Light/Dark responsive mobile-first design system
-  manifest.json & sw.js           # Offline-first PWA support (v9 cache)
+  manifest.json & sw.js           # Offline-first PWA support (v12 cache)
   vendor/mediapipe/               # Self-hosted Apache-2.0 WASM + face_landmarker.task + hair_segmenter.tflite
   js/
-    app.js                        # Orchestrator, gestures, camera/5-angle scan, Pose Auto, 2-stage 3D flow
+    app.js                        # Orchestrator, gestures, camera/5-angle scan, Auto Magic, 2-stage 3D flow
+    auto-studio.js                # 105 real offline automatic styling, lighting, grooming & UX rules
     catalog.js                    # 11 hairstyles, shades, ombre, beards, eyewear, filters, presets
     mediapipe-engine.js           # Offline 478-landmark FaceLandmarker + 764KB Hair Segmenter
     face-topology.js              # Official 468-vertex / 854-triangle MediaPipe canonical topology

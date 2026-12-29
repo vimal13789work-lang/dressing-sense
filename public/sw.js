@@ -1,10 +1,11 @@
-const CACHE_NAME = 'dressing-sense-offline-v11';
+const CACHE_NAME = 'dressing-sense-offline-v12';
 const PRECACHE = [
   '/',
   '/index.html',
   '/styles.css',
   '/manifest.json',
   '/js/app.js',
+  '/js/auto-studio.js',
   '/js/catalog.js',
   '/js/face-topology.js',
   '/js/face3d-engine.js',
@@ -68,8 +69,9 @@ self.addEventListener('fetch', (event) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          return res;
         }
-        return res;
+        return caches.match(event.request, { ignoreSearch: true }).then((cached) => cached || res);
       })
       .catch(() => caches.match(event.request, { ignoreSearch: true }).then((cached) => cached || new Response('Offline', { status: 503 })))
   );
