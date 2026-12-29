@@ -14,6 +14,7 @@
 import { extractFace3DProps, morphedAnatomicalPoint } from './face3d-engine.js';
 import { FACE_TRIS, FACE_OVAL } from './face-topology.js';
 import { createHairSuppressedCanvas } from './mediapipe-engine.js';
+import { LIGHTING_RIGS } from './pro-features.js';
 
 export class OfflineHead3D {
   constructor() {
@@ -51,7 +52,47 @@ export class OfflineHead3D {
     this.hasHairSuppressedTex = false;
     this.hairTex = null;
     this.hairTexKey = '';
+    this.lightRigId = 'salon';
     this.initWebGL();
+  }
+
+  setLightRig(id) {
+    this.lightRigId = id || 'salon';
+  }
+
+  /**
+   * Exports the reconstructed 3D head mesh (real MediaPipe 468-vertex canonical face
+   * when available, else the morphed 48×64 skull bust) as a valid Wavefront .OBJ file!
+   */
+  exportOBJ() {
+    const src = (this.hasCanonicalFace && this.faceBuffers?.rawPos)
+      ? this.faceBuffers
+      : this.headBuffers;
+    if (!src?.rawPos || !src?.rawIdx) return null;
+    const lines = [
+      '# Dressing Sense v6.0 — 100% Offline 3D Head Model',
+      `# Engine: ${this.hasCanonicalFace ? 'MediaPipe 478 Canonical Face' : 'Parametric WebGL Skull'}`,
+      `# Fingerprint: ${this.faceProps?.idCode || 'DS-HEAD'}`,
+      'o DressingSenseHead',
+    ];
+    for (let i = 0; i < src.rawPos.length; i += 3) {
+      lines.push(`v ${src.rawPos[i].toFixed(4)} ${src.rawPos[i + 1].toFixed(4)} ${src.rawPos[i + 2].toFixed(4)}`);
+    }
+    if (src.rawUV) {
+      for (let i = 0; i < src.rawUV.length; i += 2) {
+        lines.push(`vt ${src.rawUV[i].toFixed(4)} ${(1 - src.rawUV[i + 1]).toFixed(4)}`);
+      }
+    }
+    if (src.rawNorm) {
+      for (let i = 0; i < src.rawNorm.length; i += 3) {
+        lines.push(`vn ${src.rawNorm[i].toFixed(4)} ${src.rawNorm[i + 1].toFixed(4)} ${src.rawNorm[i + 2].toFixed(4)}`);
+      }
+    }
+    for (let i = 0; i < src.rawIdx.length; i += 3) {
+      const a = src.rawIdx[i] + 1, b = src.rawIdx[i + 1] + 1, c = src.rawIdx[i + 2] + 1;
+      lines.push(`f ${a}/${a}/${a} ${b}/${b}/${b} ${c}/${c}/${c}`);
+    }
+    return lines.join('\n');
   }
 
   initWebGL() {
@@ -575,10 +616,16 @@ export class OfflineHead3D {
       : mvp;
     gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMVP'), false, skullMVP);
     gl.uniformMatrix3fv(gl.getUniformLocation(this.program, 'uNormMat'), false, normMat);
-    const tint = this.faceProps?.keyTint || [1.0, 1.0, 1.0];
-    gl.uniform3f(gl.getUniformLocation(this.program, 'uKeyDir'), 0.45, 0.55, 0.90);
-    gl.uniform3f(gl.getUniformLocation(this.program, 'uFillDir'), -0.65, 0.10, 0.45);
-    gl.uniform3f(gl.getUniformLocation(this.program, 'uKeyTint'), tint[0], tint[1], tint[2]);
+    const rig = LIGHTING_RIGS.find((r) => r.id === this.lightRigId) || LIGHTING_RIGS[0];
+    const baseTint = this.faceProps?.keyTint || [1.0, 1.0, 1.0];
+    gl.uniform3f(gl.getUniformLocation(this.program, 'uKeyDir'), rig.keyDir[0], rig.keyDir[1], rig.keyDir[2]);
+    gl.uniform3f(gl.getUniformLocation(this.program, 'uFillDir'), rig.fillDir[0], rig.fillDir[1], rig.fillDir[2]);
+    gl.uniform3f(
+      gl.getUniformLocation(this.program, 'uKeyTint'),
+      baseTint[0] * rig.tint[0],
+      baseTint[1] * rig.tint[1],
+      baseTint[2] * rig.tint[2]
+    );
     gl.uniform1f(gl.getUniformLocation(this.program, 'uOpacity'), 1.0);
     gl.uniform1f(gl.getUniformLocation(this.program, 'uIsHair'), 0.0);
     gl.uniform1f(gl.getUniformLocation(this.program, 'uShadeMul'), 1.0);
@@ -786,6 +833,10 @@ function buildParametricSphere(gl, latSegs, lonSegs, radiusMul, clipNeck, morph 
     wireIdx: mkBuf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(wireIdx)),
     count: idx.length,
     wireCount: wireIdx.length,
+    rawPos: pos,
+    rawNorm: norm,
+    rawUV: uv,
+    rawIdx: idx,
   };
 }
 
@@ -1114,6 +1165,10 @@ function buildMediaPipeFaceGeometry(gl, lm, imgW, imgH, morph = null) {
     wireIdx: mkBuf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(wireArr)),
     count: idx.length,
     wireCount: wireArr.length,
+    rawPos: pos,
+    rawNorm: norm,
+    rawUV: uv,
+    rawIdx: idx,
   };
 }
 

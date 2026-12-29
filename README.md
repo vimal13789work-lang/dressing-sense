@@ -4,16 +4,22 @@
 
 > **Strict Offline Guarantee:** Every HTTP `POST` upload is rejected with `405`, and a strict Content-Security-Policy (`default-src 'self'; connect-src 'self'; img-src 'self' data: blob:`) prevents your photos or video scans from ever leaving your device.
 
-## Highlights (v5.0 — 105 Automatic Features + MediaPipe 478 3D + Instant Auto-Save)
+## Highlights (v6.0 Pro Suite — Auto & Manual Controls + MediaPipe 478 3D + 105 Auto Rules)
 
 ### 1. Mobile-First Native UX (Designed for 95% Mobile Use)
 - Sticky edge-to-edge **3:4 portrait stage** with safe-area insets (`viewport-fit=cover`, `100dvh`)
-- **1-Tap `Auto Magic`** + **`105 Auto` Engine Panel** (`auto-studio.js`): 8 toggleable categories (`Face & Pose`, `Hair Fit`, `Color & Ombre`, `Lighting & Blend`, `Grooming & Layers`, `Photo Studio`, `3D & Camera`, `Smart UX`) + 6 Occasion Modes (`Best Auto`, `Office`, `Wedding`, `Party`, `Daily`, `Minimal`)
+- **1-Tap `Auto Magic`** + **`105 Auto` Engine Panel** (`auto-studio.js`): 8 toggleable categories + 6 Occasion Modes
+- **`Pro Suite` Hub (`Auto` & `Manual` Modes)** (`pro-ui.js`, `pro-features.js`, `idb-store.js`):
+  - **FX Lab:** Studio Background Swapper (`Blur / Beige / Charcoal / Cream / Slate`), **Fade Height** (`Zero/Low/Mid/High`), **Crown Volume**, **Hair Length**, **Salt & Pepper Grey Blend**, **Dye Fade Week 1→8**, **Eyebrow & Lip Tint** (MP478 landmarks), **Layer Blend Mode** (`Normal / Multiply / Soft Light / Overlay`), & **Custom Hair PNG Importer**
+  - **3D Tools:** Interactive **5-Preset 3D Lighting Rig**, **Wavefront `.OBJ` 3D Head Exporter**, **3s 360° Turntable WebM**, & **3s Before/After Wipe WebM**
+  - **Salon Planner:** Hair Type (`1A`–`4A`) & Climate tips, **Growth Timeline (0–12 mo)** + yearly cost (₹/\$) + morning routine, **5-Tap Hairstyle Quiz**, tickable **Barber Checklist**, & **Barber Blueprint PNG**
+  - **Export & Share:** **`9:16` Story Card PNG**, portable **`.dsbundle`**, **Auto-Bounce Split**, & device **Voice Commands**
+  - **Multi-Profile & Privacy:** **IndexedDB** unlimited offline Lookbook, Family/Client profiles, **SHA-256 local PIN lock**, **6 regional UI packs** (`EN / हिंग्लिश / मराठी / ગુજરાતી / தமிழ் / বাংলা`), & **Large Text / High Contrast** accessibility
 - **Horizontal swipeable quick hairstyle carousel** directly beneath your face
 - Fixed **5-tab thumb-zone bottom navigation bar** (`Styles`, `Studio`, `Color`, `Scan`, `Saved`)
 - Multi-touch gestures: **1-finger drag**, **2-finger pinch-to-zoom & twist-to-rotate**, **double-tap reset**, **press-and-hold original peek**, and haptic feedback
 - Responsive desktop upgrade (`>= 1024px`) with sticky side-by-side studio layout
-- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v12)
+- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v13)
 - **Light & Dark studio themes**, **Normal & Compact gallery density**, **Focus mode**, **Command Palette (`Ctrl+K`)**, **14 Keyboard Shortcuts (`?`)**, and full **EN / हिंग्लिश** bilingual UI
 
 ### 2. Self-Hosted 100% Offline MediaPipe 478-Landmark & WebGL 3D Engine

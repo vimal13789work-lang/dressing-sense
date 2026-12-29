@@ -78,6 +78,7 @@
         <div class="chip-row">
           <button type="button" class="mini-chip mini-chip-magic" id="btnAutoMagic" title="1-Tap Auto Style, Color, Lighting &amp; Grooming">Auto Magic</button>
           <button type="button" class="mini-chip" id="btnOpenAutoPanel" title="105 Automatic Features">105 Auto</button>
+          <button type="button" class="mini-chip" id="btnOpenPro" title="Pro Suite (Auto &amp; Manual)">Pro</button>
           <button type="button" class="mini-chip" id="btn3dModel" aria-pressed="false">3D Model</button>
           <button type="button" class="mini-chip" id="btnCompareCycle" aria-pressed="false">
             <span data-i18n="compare">Compare</span>
@@ -786,6 +787,163 @@
       <div class="modal-actions">
         <button type="button" class="mini-chip" id="btnAutoResetAll">Enable All</button>
         <button type="button" class="mini-chip mini-chip-magic" id="btnApplyAutoNow">Apply Auto Magic</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pro Suite Modal (v6.0 — Auto & Manual Controls) -->
+  <div class="modal-backdrop" id="proModal" hidden>
+    <div class="modal-dialog auto-dialog" role="dialog" aria-modal="true" aria-labelledby="proModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="proModalTitle">Pro Suite · Auto &amp; Manual</h3>
+          <p class="modal-sub">60 new studio controls · 100% offline</p>
+        </div>
+        <button type="button" class="modal-close" data-close="proModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="pro-mode-bar">
+        <span class="auto-section-title" style="margin:0;">Control Mode</span>
+        <div class="chip-row">
+          <button type="button" class="mini-chip active" id="proModeAuto">Auto</button>
+          <button type="button" class="mini-chip" id="proModeManual">Manual</button>
+        </div>
+      </div>
+      <div class="pro-tabs" role="tablist">
+        <button type="button" class="pro-tab active" data-protab="fx">FX</button>
+        <button type="button" class="pro-tab" data-protab="3d">3D</button>
+        <button type="button" class="pro-tab" data-protab="plan">Plan</button>
+        <button type="button" class="pro-tab" data-protab="export">Export</button>
+        <button type="button" class="pro-tab" data-protab="cfg">More</button>
+      </div>
+      <div class="modal-body auto-body">
+        <!-- Tab 1: FX & Cut Geometry -->
+        <div class="pro-pane" id="proPaneFx">
+          <div>
+            <p class="auto-section-title">Studio Background Swapper</p>
+            <div class="auto-chip-row" id="proBgRow"></div>
+          </div>
+          <div>
+            <p class="auto-section-title">Fade Height</p>
+            <div class="auto-chip-row" id="proFadeRow">
+              <button type="button" class="mini-chip" data-fade="zero">Zero</button>
+              <button type="button" class="mini-chip" data-fade="low">Low</button>
+              <button type="button" class="mini-chip active" data-fade="mid">Mid</button>
+              <button type="button" class="mini-chip" data-fade="high">High</button>
+            </div>
+          </div>
+          <label class="pro-slider-row"><span>Crown Volume <b id="lblProVol">100%</b></span><input type="range" id="proVol" min="80" max="130" value="100" /></label>
+          <label class="pro-slider-row"><span>Hair Length <b id="lblProLen">100%</b></span><input type="range" id="proLen" min="80" max="130" value="100" /></label>
+          <label class="pro-slider-row"><span>Salt &amp; Pepper Grey Blend <b id="lblProGrey">0%</b></span><input type="range" id="proGrey" min="0" max="100" value="0" /></label>
+          <label class="pro-slider-row"><span>Dye Fade Simulator <b id="lblProFadeWk">Week 1</b></span><input type="range" id="proFadeWk" min="1" max="8" value="1" /></label>
+          <label class="pro-slider-row"><span>Eyebrow Tint (MP478) <b id="lblProBrow">0%</b></span><input type="range" id="proBrow" min="0" max="100" value="0" /></label>
+          <label class="pro-slider-row"><span>Natural Lip Tint (MP478) <b id="lblProLip">0%</b></span><input type="range" id="proLip" min="0" max="100" value="0" /></label>
+          <div>
+            <p class="auto-section-title">Hair Layer Blend Mode</p>
+            <div class="auto-chip-row" id="proBlendRow">
+              <button type="button" class="mini-chip active" data-blend="source-over">Normal</button>
+              <button type="button" class="mini-chip" data-blend="multiply">Multiply</button>
+              <button type="button" class="mini-chip" data-blend="soft-light">Soft Light</button>
+              <button type="button" class="mini-chip" data-blend="overlay">Overlay</button>
+            </div>
+          </div>
+          <div class="auto-chip-row">
+            <button type="button" class="mini-chip mini-chip-accent" id="btnProAutoFx">Auto Optimize FX</button>
+            <button type="button" class="mini-chip" id="btnImportHairPng">Import Hair PNG</button>
+            <button type="button" class="mini-chip" id="btnProResetFx">Reset FX</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: 3D Studio Tools -->
+        <div class="pro-pane" id="proPane3d" hidden>
+          <div>
+            <p class="auto-section-title">Interactive 3D Lighting Rig</p>
+            <div class="auto-chip-row" id="proLightRow"></div>
+          </div>
+          <div class="auto-chip-row">
+            <button type="button" class="mini-chip mini-chip-accent" id="btnExportObj">Export 3D Head (.OBJ)</button>
+            <button type="button" class="mini-chip" id="btnRecord3dWebm">Record 3D Turn (3s WebM)</button>
+            <button type="button" class="mini-chip" id="btnRecordRevealWebm">Before/After Wipe (3s WebM)</button>
+          </div>
+          <p class="pro-card"><strong>Offline 3D Export:</strong> Exports your real MediaPipe 468-vertex canonical face mesh (or sculpted 48×64 skull) directly as Wavefront <code>.obj</code> for Blender or sharing.</p>
+        </div>
+
+        <!-- Tab 3: Growth, Cost, Routine, Quiz & Barber Checklist -->
+        <div class="pro-pane" id="proPanePlan" hidden>
+          <div>
+            <p class="auto-section-title">Hair Texture &amp; Climate</p>
+            <div class="auto-chip-row" id="proHairTypeRow"></div>
+            <div class="auto-chip-row" id="proClimateRow" style="margin-top:6px;"></div>
+          </div>
+          <label class="pro-slider-row"><span>Growth Timeline <b id="lblProGrowth">3 months</b></span><input type="range" id="proGrowthMo" min="0" max="12" value="3" /></label>
+          <div class="pro-card" id="proGrowthCard">Calculating…</div>
+          <div>
+            <p class="auto-section-title">5-Tap Hairstyle Quiz</p>
+            <div class="auto-chip-row">
+              <button type="button" class="mini-chip active" id="qMaintLow">Low Maint.</button>
+              <button type="button" class="mini-chip" id="qMaintHigh">Styled</button>
+              <button type="button" class="mini-chip" id="qHelmet">Helmet/Gym</button>
+              <button type="button" class="mini-chip active" id="qDressSmart">Office</button>
+              <button type="button" class="mini-chip" id="qDressBold">Bold</button>
+            </div>
+            <div class="pro-card" id="proQuizResult" style="margin-top:6px;"></div>
+          </div>
+          <div>
+            <p class="auto-section-title">Interactive Barber Checklist</p>
+            <div class="pro-checklist" id="proChecklist"></div>
+          </div>
+          <button type="button" class="mini-chip mini-chip-accent" id="btnExportBlueprint">Download Barber Blueprint PNG</button>
+        </div>
+
+        <!-- Tab 4: Story, Bundle, Auto-Bounce, Voice Commands -->
+        <div class="pro-pane" id="proPaneExport" hidden>
+          <div class="auto-chip-row">
+            <button type="button" class="mini-chip mini-chip-accent" id="btnExportStory">9:16 Story Card PNG</button>
+            <button type="button" class="mini-chip" id="btnExportBundle">Export .dsbundle</button>
+            <button type="button" class="mini-chip" id="btnImportBundle">Import .dsbundle</button>
+          </div>
+          <div class="auto-chip-row">
+            <button type="button" class="mini-chip" id="btnAutoBounce">Auto-Bounce Split</button>
+            <button type="button" class="mini-chip" id="btnVoiceCmd">Voice Command (Mic)</button>
+          </div>
+          <p class="pro-card" id="proVoiceStatus">Say: <em>"next"</em>, <em>"previous"</em>, <em>"auto"</em>, <em>"3d"</em>, <em>"save"</em>, or <em>"reset"</em> (uses device SpeechRecognition where supported).</p>
+        </div>
+
+        <!-- Tab 5: Profiles, IndexedDB, PIN Lock, Regional Languages, A11y -->
+        <div class="pro-pane" id="proPaneCfg" hidden>
+          <div>
+            <p class="auto-section-title">Client / Family Profiles (<span id="idbCountLbl">0</span> in IndexedDB)</p>
+            <div class="auto-chip-row" id="proProfileRow"></div>
+            <div class="pro-input-inline" style="margin-top:6px;">
+              <input type="text" id="newProfileName" placeholder="Add profile (e.g. Client, Brother)…" maxlength="28" />
+              <button type="button" class="mini-chip mini-chip-accent" id="btnAddProfile">Add</button>
+            </div>
+          </div>
+          <div>
+            <p class="auto-section-title">Optional Local PIN Lock (SHA-256)</p>
+            <div class="pro-input-inline">
+              <input type="password" id="pinInput" placeholder="4-digit PIN…" maxlength="6" inputmode="numeric" />
+              <button type="button" class="mini-chip" id="btnSetPin">Set / Clear</button>
+            </div>
+          </div>
+          <div>
+            <p class="auto-section-title">Regional Language Pack</p>
+            <div class="auto-chip-row" id="proLangRow">
+              <button type="button" class="mini-chip active" data-reglang="en">EN</button>
+              <button type="button" class="mini-chip" data-reglang="hi">हिंग्लिश</button>
+              <button type="button" class="mini-chip" data-reglang="mr">मराठी</button>
+              <button type="button" class="mini-chip" data-reglang="gu">ગુજરાતી</button>
+              <button type="button" class="mini-chip" data-reglang="ta">தமிழ்</button>
+              <button type="button" class="mini-chip" data-reglang="bn">বাংলা</button>
+            </div>
+          </div>
+          <div>
+            <p class="auto-section-title">Accessibility</p>
+            <div class="auto-chip-row">
+              <button type="button" class="mini-chip" id="btnA11yLarge">Large Text</button>
+              <button type="button" class="mini-chip" id="btnA11yContrast">High Contrast</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

@@ -8,6 +8,7 @@ import { StudioRenderer } from './renderer.js';
 import { OfflineHead3D } from './head3d.js';
 import { runRecommendationEngine, aggregateScanProfiles } from './recommendation-engine.js';
 import { AUTO_CATEGORIES, AUTO_OCCASIONS, AUTO_FEATURES, computeAutoPilot } from './auto-studio.js';
+import { initProSuite } from './pro-ui.js';
 import { I18N } from './i18n.js';
 import { storage, HistoryStack } from './storage.js';
 
@@ -2606,6 +2607,10 @@ async function init() {
   );
 
   applyLanguage();
+  initProSuite({
+    state, head3d, renderer, canvas, $, showToast, renderCanvas, runAutoMagic,
+    selectStyle, loadImage, downloadDataUrl, pushHistory, getSnapshot, applySnapshot,
+  });
   await loadDemo('man');
   pushHistory();
   // Quietly warm up self-hosted 478-landmark MediaPipe engine in background

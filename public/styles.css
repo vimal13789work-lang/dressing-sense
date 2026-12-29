@@ -663,6 +663,44 @@ input[type='range']::-webkit-slider-thumb {
 .auto-feat-row.off { opacity: 0.45; }
 .auto-feat-row.off .auto-feat-dot { background: var(--border); color: var(--ink-2); }
 
+/* Pro Suite v6.0 (Auto & Manual) */
+.pro-mode-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.pro-tabs {
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
+  padding: 6px 10px; background: var(--bg); border-bottom: 1px solid var(--border);
+}
+.pro-tab {
+  padding: 6px 2px; border-radius: 999px; border: 1px solid transparent;
+  background: transparent; color: var(--ink-2); font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.pro-tab.active { background: var(--ink); color: var(--bg); }
+.pro-pane { display: flex; flex-direction: column; gap: 9px; }
+.pro-slider-row { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--ink); }
+.pro-slider-row span { display: flex; justify-content: space-between; font-weight: 600; }
+.pro-slider-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+.pro-card {
+  padding: 9px 11px; border-radius: 11px; background: var(--bg); border: 1px solid var(--border);
+  font-size: 11.5px; line-height: 1.45; color: var(--ink);
+}
+.pro-checklist { display: flex; flex-direction: column; gap: 5px; }
+.pro-check-item { display: flex; align-items: center; gap: 7px; font-size: 11.5px; cursor: pointer; }
+.pro-check-item input { accent-color: var(--accent); width: 15px; height: 15px; }
+.pro-input-inline { display: flex; gap: 6px; }
+.pro-input-inline input {
+  flex: 1; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--ink); font-size: 12px;
+}
+.pro-bg-swatch {
+  width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--border-strong); cursor: pointer; padding: 0;
+}
+.pro-bg-swatch.active { border-color: var(--accent); transform: scale(1.1); }
+body.a11y-large { font-size: 112%; }
+body.a11y-contrast { --ink: #000; --bg: #fff; --border: #222; --border-strong: #000; }
+[data-theme="dark"] body.a11y-contrast, html[data-theme="dark"] body.a11y-contrast { --ink: #fff; --bg: #000; --border: #fff; }
+
 .cmd-dialog { border-radius: 18px; margin-bottom: 12vh; }
 .cmd-input {
   width: 100%; border: none; border-bottom: 1px solid var(--border); padding: 14px 16px;

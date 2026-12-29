@@ -6,6 +6,7 @@
  */
 import { COLOR_SHADES, FACE_SHAPES, HAIRSTYLE_CATALOG, LENS_TINTS } from './catalog.js';
 import { drawBeardLayer, drawEyewearLayer, drawAccessoryLayer } from './overlays-svg.js';
+import { STUDIO_BACKGROUNDS } from './pro-features.js';
 
 export class StudioRenderer {
   constructor() {
@@ -265,10 +266,85 @@ export class StudioRenderer {
     if (!state.baseImage || !analysis) return;
 
     this.drawBasePhoto(ctx, cw, ch, state.baseImage, analysis, state.photo);
+    const pro = state.pro || {};
 
-    const adj = overrideShadeId
+    // Studio Background Swapper (soft subject-centered backdrop tint)
+    if (pro.bgId && pro.bgId !== 'original' && pro.bgId !== 'blur') {
+      const bgDef = STUDIO_BACKGROUNDS.find((b) => b.id === pro.bgId);
+      if (bgDef?.color) {
+        const bgLayer = document.createElement('canvas');
+        bgLayer.width = cw; bgLayer.height = ch;
+        const bctx = bgLayer.getContext('2d');
+        bctx.fillStyle = bgDef.color;
+        bctx.fillRect(0, 0, cw, ch);
+        bctx.globalCompositeOperation = 'destination-out';
+        const sx = (analysis.hairlineX ?? 0.5) * cw;
+        const sy = ((analysis.hairlineY ?? 0.25) + (analysis.faceHeight ?? 0.45) * 0.55) * ch;
+        const sr = Math.max(cw, ch) * 0.36;
+        const g = bctx.createRadialGradient(sx, sy, sr * 0.52, sx, sy, sr * 1.18);
+        g.addColorStop(0, 'rgba(0,0,0,1)');
+        g.addColorStop(0.7, 'rgba(0,0,0,0.85)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        bctx.fillStyle = g;
+        bctx.fillRect(0, 0, cw, ch);
+        ctx.save();
+        ctx.globalAlpha = 0.88;
+        ctx.drawImage(bgLayer, 0, 0);
+        ctx.restore();
+      }
+    }
+
+    const adjBase = overrideShadeId
       ? { ...state.adjust, shadeId: overrideShadeId, tintStrength: overrideShadeId === 'natural' ? 0 : 60 }
       : state.adjust;
+    // Dye fade week (1..8) gently reduces tint strength & adds slight softness over washes
+    const fadeWeek = Number(pro.fadeWeek || 1);
+    const fadeMul = Math.max(0.45, 1.0 - (fadeWeek - 1) * 0.075);
+    const adj = fadeWeek > 1
+      ? { ...adjBase, tintStrength: Math.round((adjBase.tintStrength || 0) * fadeMul) }
+      : adjBase;
+
+    // Subtle Eyebrow Tint & Natural Lip Touch-Up mapped to real MediaPipe 478 landmarks
+    if (analysis.landmarks?.length >= 468) {
+      const lm = analysis.landmarks;
+      if ((pro.browTint || 0) > 0) {
+        const browHex = adj.shadeId === 'custom'
+          ? adj.customHex
+          : (COLOR_SHADES.find((c) => c.id === adj.shadeId)?.hex || analysis.naturalHairHex || '#241c17');
+        const drawBrow = (idxs) => {
+          ctx.save();
+          ctx.beginPath();
+          idxs.forEach((li, k) => {
+            const x = lm[li].x * cw, y = lm[li].y * ch;
+            if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.closePath();
+          ctx.fillStyle = browHex;
+          ctx.globalAlpha = (pro.browTint / 100) * 0.42;
+          ctx.filter = 'blur(2.5px)';
+          ctx.fill();
+          ctx.restore();
+        };
+        drawBrow([70, 63, 105, 66, 107, 55, 65, 52, 53, 46]);
+        drawBrow([300, 293, 334, 296, 336, 285, 295, 282, 283, 276]);
+      }
+      if ((pro.lipTint || 0) > 0) {
+        const lipLoop = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185];
+        ctx.save();
+        ctx.beginPath();
+        lipLoop.forEach((li, k) => {
+          const x = lm[li].x * cw, y = lm[li].y * ch;
+          if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.globalCompositeOperation = 'soft-light';
+        ctx.fillStyle = pro.lipHex || '#b65b61';
+        ctx.globalAlpha = (pro.lipTint / 100) * 0.65;
+        ctx.filter = 'blur(2px)';
+        ctx.fill();
+        ctx.restore();
+      }
+    }
 
     // Beard layer (sits naturally under hair sideburns)
     if (state.layers.showBeard && state.layers.beardId !== 'none') {
@@ -284,20 +360,22 @@ export class StudioRenderer {
       });
     }
 
-    // Hair layer (with optional freehand eraser mask)
+    // Hair layer (with volume/length/fade/grey/blendMode + optional freehand eraser mask)
     if (state.layers.showHair && hairImg) {
       const hairCanvas = this.getProcessedHairCanvas(styleId, hairImg, state.overlayMeta[styleId], adj);
       if (hairCanvas) {
         const meta = state.overlayMeta[styleId] || { hairlineY: 0.4, innerWidth: 0.62, innerCenterX: 0.5 };
         const faceW = analysis.faceWidth * cw;
         const userScale = adj.scale / 100;
+        const volMul = 1.0 + ((Number(pro.volume || 100) - 100) * 0.0045);
+        const lenMul = 1.0 + ((Number(pro.length || 100) - 100) * 0.005);
+        const fadeW = pro.fadeHeight === 'zero' ? 0.94 : pro.fadeHeight === 'high' ? 0.96 : pro.fadeHeight === 'low' ? 1.02 : 1.0;
         const innerW = Math.max(meta.innerWidth, 0.34);
-        // Scale relative to measured inner face opening so flowing/long styles never crush inward over eyes!
-        const normalizedW = (faceW / innerW) * (style.scaleBoost || 1.0) * userScale;
+        const normalizedW = (faceW / innerW) * (style.scaleBoost || 1.0) * userScale * fadeW;
         const maxOuterW = (faceW / innerW) * 1.18 * Math.max(1, userScale);
         const baseW = Math.min(maxOuterW, normalizedW);
         const drawW = baseW * ((adj.stretchX || 100) / 100);
-        const drawH = baseW * (hairCanvas.height / hairCanvas.width) * ((adj.stretchY || 100) / 100);
+        const drawH = baseW * (hairCanvas.height / hairCanvas.width) * ((adj.stretchY || 100) / 100) * volMul * lenMul;
 
         const yawRad = ((adj.yaw || 0) * Math.PI) / 180;
         const pitchRad = ((adj.pitch || analysis.pitch || 0) * Math.PI) / 180;
@@ -312,10 +390,16 @@ export class StudioRenderer {
         const anchorY = analysis.hairlineY * ch + (style.offsetYRatio || 0) * analysis.faceHeight * ch + adj.offsetY * (ch / 1152) + pitchShiftY;
         const pivotLocalX = (meta.innerCenterX - 0.5) * drawW;
         const pivotLocalY = (meta.hairlineY - 0.5) * drawH;
+        const greyPct = Number(pro.greyPct || 0);
+        const blendMode = pro.blendMode || 'source-over';
 
         const drawHairTo = (target) => {
           target.save();
           target.globalAlpha = adj.opacity / 100;
+          target.globalCompositeOperation = blendMode;
+          if (greyPct > 0) {
+            target.filter = `saturate(${Math.max(0, 100 - greyPct)}%) brightness(${100 + greyPct * 0.25}%)`;
+          }
           target.translate(anchorX, anchorY);
           target.rotate(rollRad);
           const flipSign = adj.flipH ? -1 : 1;

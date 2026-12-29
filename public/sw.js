@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dressing-sense-offline-v12';
+const CACHE_NAME = 'dressing-sense-offline-v13';
 const PRECACHE = [
   '/',
   '/index.html',
@@ -11,9 +11,12 @@ const PRECACHE = [
   '/js/face3d-engine.js',
   '/js/head3d.js',
   '/js/i18n.js',
+  '/js/idb-store.js',
   '/js/mediapipe-engine.js',
   '/js/offline-cv.js',
   '/js/overlays-svg.js',
+  '/js/pro-features.js',
+  '/js/pro-ui.js',
   '/js/recommendation-engine.js',
   '/js/renderer.js',
   '/js/storage.js',
