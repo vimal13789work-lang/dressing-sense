@@ -2134,7 +2134,36 @@ function bindEvents() {
   $('btnUndo').addEventListener('click', () => applySnapshot(history.undo(getSnapshot())));
   $('btnRedo').addEventListener('click', () => applySnapshot(history.redo(getSnapshot())));
   $('btnLang').addEventListener('click', () => { state.lang = state.lang === 'en' ? 'hi' : 'en'; applyLanguage(); savePrefs(); });
-  $('btnSettings').addEventListener('click', () => { $('settingsModal').hidden = false; });
+  const openSettingsHub = () => { $('settingsModal').hidden = false; };
+  $('btnSettings').addEventListener('click', openSettingsHub);
+  $('bnavSettings')?.addEventListener('click', openSettingsHub);
+  const setManualUiAll = (showAll) => {
+    document.body.classList.toggle('manual-ui-all', showAll);
+    $('btnUiAutoClean')?.classList.toggle('active', !showAll);
+    $('btnUiManualAll')?.classList.toggle('active', showAll);
+    try { localStorage.setItem('ds_manual_ui', showAll ? '1' : '0'); } catch {}
+  };
+  try { setManualUiAll(localStorage.getItem('ds_manual_ui') === '1'); } catch { setManualUiAll(false); }
+  $('btnUiAutoClean')?.addEventListener('click', () => { setManualUiAll(false); switchNav('styles'); $('settingsModal').hidden = true; showToast('Clean Auto Mode ON'); });
+  $('btnUiManualAll')?.addEventListener('click', () => { setManualUiAll(true); $('settingsModal').hidden = true; showToast('All manual controls visible'); });
+  $('btnToggleManual3d')?.addEventListener('click', () => {
+    const open = document.body.classList.toggle('manual-3d-open');
+    $('btnToggleManual3d').setAttribute('aria-expanded', String(open));
+    $('btnToggleManual3d').textContent = open ? 'Hide 3D ▴' : 'Manual 3D ▾';
+  });
+  document.querySelectorAll('[data-setting-nav]').forEach((b) => {
+    b.addEventListener('click', () => {
+      $('settingsModal').hidden = true;
+      switchNav(b.dataset.settingNav);
+    });
+  });
+  document.querySelectorAll('[data-setting-click]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const target = $(b.dataset.settingClick);
+      $('settingsModal').hidden = true;
+      if (target) target.click();
+    });
+  });
   $('btnCmd').addEventListener('click', () => { $('cmdModal').hidden = false; renderCommands(''); $('cmdInput').focus(); });
   $('btnQuickDownload').addEventListener('click', exportLook);
 

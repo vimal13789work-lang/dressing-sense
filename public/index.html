@@ -39,7 +39,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         <span class="hdr-label" data-i18n="upload">Upload</span>
       </button>
-      <button type="button" class="hdr-btn" id="btnCamera" aria-label="Live Camera">
+      <button type="button" class="hdr-btn manual-ui" id="btnCamera" aria-label="Live Camera">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
         <span class="hdr-label" data-i18n="camera">Camera</span>
       </button>
@@ -47,19 +47,19 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
         <span class="hdr-label" data-i18n="video3d">3D Scan</span>
       </button>
-      <button type="button" class="hdr-icon-btn desktop-only" id="btnCmd" title="Command Palette (Ctrl+K)" aria-label="Command Palette">
+      <button type="button" class="hdr-icon-btn desktop-only manual-ui" id="btnCmd" title="Command Palette (Ctrl+K)" aria-label="Command Palette">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       </button>
-      <button type="button" class="hdr-icon-btn" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+      <button type="button" class="hdr-icon-btn manual-ui" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
       </button>
-      <button type="button" class="hdr-icon-btn desktop-only" id="btnRedo" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
+      <button type="button" class="hdr-icon-btn desktop-only manual-ui" id="btnRedo" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>
       </button>
-      <button type="button" class="hdr-icon-btn" id="btnLang" title="Switch Language" aria-label="Switch Language">
+      <button type="button" class="hdr-icon-btn manual-ui" id="btnLang" title="Switch Language" aria-label="Switch Language">
         <span class="lang-txt" id="langLabel">हिंग्लिश</span>
       </button>
-      <button type="button" class="hdr-icon-btn" id="btnSettings" title="Settings & Privacy" aria-label="Settings & Privacy">
+      <button type="button" class="hdr-icon-btn hdr-settings-pill" id="btnSettings" title="Settings & Manual Controls" aria-label="Settings & Manual Controls">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
@@ -70,24 +70,24 @@
     <!-- Stage Column (Sticky top on mobile so you always see your face live!) -->
     <section class="stage-section" aria-label="Portrait Stage">
       <div class="stage-top-bar">
-        <div class="chip-row">
+        <div class="chip-row manual-ui">
           <button type="button" class="mini-chip active" id="demoManBtn" data-i18n="men">Men</button>
           <button type="button" class="mini-chip" id="demoWomanBtn" data-i18n="women">Women</button>
         </div>
 
-        <div class="chip-row">
+        <div class="chip-row stage-clean-actions">
           <button type="button" class="mini-chip mini-chip-magic" id="btnAutoMagic" title="1-Tap Auto Style, Color, Lighting &amp; Grooming">Auto Magic</button>
-          <button type="button" class="mini-chip" id="btnOpenAutoPanel" title="105 Automatic Features">105 Auto</button>
-          <button type="button" class="mini-chip" id="btnOpenPro" title="Pro Suite (Auto &amp; Manual)">Pro</button>
+          <button type="button" class="mini-chip manual-ui" id="btnOpenAutoPanel" title="105 Automatic Features">105 Auto</button>
+          <button type="button" class="mini-chip manual-ui" id="btnOpenPro" title="Pro Suite (Auto &amp; Manual)">Pro</button>
           <button type="button" class="mini-chip" id="btn3dModel" aria-pressed="false">3D Model</button>
-          <button type="button" class="mini-chip" id="btnCompareCycle" aria-pressed="false">
+          <button type="button" class="mini-chip manual-ui" id="btnCompareCycle" aria-pressed="false">
             <span data-i18n="compare">Compare</span>
           </button>
-          <button type="button" class="mini-chip" id="btnPeek" title="Press & hold to see original">
+          <button type="button" class="mini-chip manual-ui" id="btnPeek" title="Press & hold to see original">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
-          <button type="button" class="mini-chip" id="btnMeshQuick" aria-pressed="false" data-i18n="mesh">Mesh</button>
-          <button type="button" class="mini-chip" id="btnFocus" aria-pressed="false" title="Focus mode">
+          <button type="button" class="mini-chip manual-ui" id="btnMeshQuick" aria-pressed="false" data-i18n="mesh">Mesh</button>
+          <button type="button" class="mini-chip manual-ui" id="btnFocus" aria-pressed="false" title="Focus mode">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
           </button>
           <button type="button" class="mini-chip mini-chip-accent" id="btnQuickDownload" aria-label="Download">
@@ -141,33 +141,34 @@
           <div class="build3d-bar"><i id="build3dBarFill"></i></div>
           <span id="build3dStepText">Analyzing frames offline...</span>
         </div>
-        <div class="face3d-props-row" id="face3dPropsRow">
+        <div class="face3d-props-row manual-3d" id="face3dPropsRow">
           <span class="det-chip" id="f3dIdCode">CAD-OVL</span>
           <span class="det-chip" id="f3dSummary">Oval · W 100% · H 100%</span>
         </div>
-        <div class="stage3d-actions" id="cadModeRow">
+        <div class="stage3d-actions manual-3d" id="cadModeRow">
           <button type="button" class="mini-chip active" data-cadmode="photo">Photo</button>
           <button type="button" class="mini-chip" data-cadmode="clay">Clay</button>
           <button type="button" class="mini-chip" data-cadmode="wire">CAD Wire</button>
           <button type="button" class="mini-chip active" id="btnCadProj">Ortho</button>
         </div>
-        <div class="stage3d-actions" id="cadOrbitRow">
+        <div class="stage3d-actions manual-3d" id="cadOrbitRow">
           <button type="button" class="mini-chip" data-cadyaw="0" data-cadpitch="3">Front</button>
           <button type="button" class="mini-chip" data-cadyaw="-90" data-cadpitch="3">Left</button>
           <button type="button" class="mini-chip" data-cadyaw="90" data-cadpitch="3">Right</button>
           <button type="button" class="mini-chip" data-cadyaw="180" data-cadpitch="3">Back</button>
           <button type="button" class="mini-chip" data-cadyaw="32" data-cadpitch="9">3/4</button>
         </div>
-        <div class="control-grid" id="stage3dAlignGrid">
+        <div class="control-grid manual-3d" id="stage3dAlignGrid">
           <label class="ctrl-row"><span>Face UV Size</span><strong id="vUvScale">100%</strong><input type="range" id="cUvScale" min="78" max="130" value="100" /></label>
           <label class="ctrl-row"><span>UV Shift Y</span><strong id="vUvY">0</strong><input type="range" id="cUvY" min="-20" max="20" value="0" /></label>
         </div>
         <div class="stage3d-actions" id="stage3dActions">
           <button type="button" class="mini-chip mini-chip-accent stage3d-cta" id="btnApplyHair3d">Step 2: Apply Hair on 3D →</button>
-          <button type="button" class="mini-chip" id="btnToggleAtlas" aria-pressed="false">Show Atlas</button>
-          <button type="button" class="mini-chip" id="btn3dWire" aria-pressed="false">Wireframe</button>
-          <button type="button" class="mini-chip" id="btn3dSpin" aria-pressed="false">Auto Spin</button>
-          <button type="button" class="mini-chip" id="btnRebuild3d">Rebuild</button>
+          <button type="button" class="mini-chip" id="btnToggleManual3d" aria-expanded="false">Manual 3D ▾</button>
+          <button type="button" class="mini-chip manual-3d" id="btnToggleAtlas" aria-pressed="false">Show Atlas</button>
+          <button type="button" class="mini-chip manual-3d" id="btn3dWire" aria-pressed="false">Wireframe</button>
+          <button type="button" class="mini-chip manual-3d" id="btn3dSpin" aria-pressed="false">Auto Spin</button>
+          <button type="button" class="mini-chip manual-3d" id="btnRebuild3d">Rebuild</button>
           <button type="button" class="mini-chip" id="btnExit3d">Exit 3D</button>
         </div>
       </div>
@@ -189,7 +190,7 @@
     <!-- Panel / Bottom Sheet Column -->
     <section class="panel-section" aria-label="Studio Controls">
       <!-- Desktop tab bar (hidden on mobile where bottom nav takes over) -->
-      <nav class="desktop-tabs" role="tablist" aria-label="Studio sections">
+      <nav class="desktop-tabs manual-ui" role="tablist" aria-label="Studio sections">
         <button type="button" class="dtab active" data-nav="styles" data-i18n="navStyles">Styles</button>
         <button type="button" class="dtab" data-nav="studio" data-i18n="navStudio">Studio</button>
         <button type="button" class="dtab" data-nav="color" data-i18n="navColor">Color</button>
@@ -199,14 +200,14 @@
 
       <!-- TAB 1: STYLES GALLERY -->
       <div class="tab-view active" id="view-styles">
-        <div class="search-row">
+        <div class="search-row manual-ui">
           <input type="search" id="styleSearch" class="search-input" data-i18n-placeholder="searchPlaceholder" placeholder="Search styles, tags, vibes..." />
           <button type="button" class="mini-chip mini-chip-accent" id="btnAutoBest" data-i18n="applyAuto">Auto Best</button>
           <button type="button" class="mini-chip" id="btnSurprise" data-i18n="surpriseMe">Surprise</button>
         </div>
 
         <!-- Multi-filter pills -->
-        <div class="filter-scroll" role="group" aria-label="Filter hairstyles">
+        <div class="filter-scroll manual-ui" role="group" aria-label="Filter hairstyles">
           <button type="button" class="filter-pill active" data-filter="best" data-i18n="best">Best Match</button>
           <button type="button" class="filter-pill" data-filter="all" data-i18n="all">All</button>
           <button type="button" class="filter-pill" data-filter="men" data-i18n="men">Men</button>
@@ -559,27 +560,31 @@
     </section>
   </main>
 
-  <!-- Sticky Mobile Thumb-Zone Bottom Navigation Bar (5 tabs) -->
+  <!-- Sticky Mobile Thumb-Zone Bottom Navigation Bar (Clean 3 tabs in Auto mode, 5 in Manual mode) -->
   <nav class="bottom-nav" role="tablist" aria-label="Mobile navigation">
     <button type="button" class="bnav-btn active" data-nav="styles" role="tab" aria-selected="true">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       <span data-i18n="navStyles">Styles</span>
     </button>
-    <button type="button" class="bnav-btn" data-nav="studio" role="tab" aria-selected="false">
+    <button type="button" class="bnav-btn manual-ui" data-nav="studio" role="tab" aria-selected="false">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
       <span data-i18n="navStudio">Studio</span>
     </button>
-    <button type="button" class="bnav-btn" data-nav="color" role="tab" aria-selected="false">
+    <button type="button" class="bnav-btn manual-ui" data-nav="color" role="tab" aria-selected="false">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
       <span data-i18n="navColor">Color</span>
     </button>
-    <button type="button" class="bnav-btn" data-nav="scan" role="tab" aria-selected="false">
+    <button type="button" class="bnav-btn manual-ui" data-nav="scan" role="tab" aria-selected="false">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="11" r="3"/><path d="M7 18c1.5-2 3.2-3 5-3s3.5 1 5 3"/></svg>
       <span data-i18n="navScan">Scan</span>
     </button>
     <button type="button" class="bnav-btn" data-nav="saved" role="tab" aria-selected="false">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
       <span data-i18n="navSaved">Saved</span>
+    </button>
+    <button type="button" class="bnav-btn" id="bnavSettings" aria-label="Settings">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>Settings</span>
     </button>
   </nav>
 
@@ -714,17 +719,65 @@
     </div>
   </div>
 
-  <!-- Settings, Theme & Privacy Modal -->
+  <!-- Unified Settings & Manual Controls Hub Modal -->
   <div class="modal-backdrop" id="settingsModal" hidden>
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="modal-head">
         <div>
-          <h3 id="settingsTitle" data-i18n="settingsTitle">Settings &amp; Privacy</h3>
-          <p class="modal-sub">Strict offline CSP active · 0 external calls</p>
+          <h3 id="settingsTitle" data-i18n="settingsTitle">Settings &amp; Manual Controls</h3>
+          <p class="modal-sub">Auto mode ON by default · 100% offline</p>
         </div>
         <button type="button" class="modal-close" data-close="settingsModal" aria-label="Close">&times;</button>
       </div>
-      <div class="modal-body">
+      <div class="modal-body settings-hub">
+        <div class="setting-row">
+          <span>Interface Mode</span>
+          <div class="chip-row">
+            <button type="button" class="mini-chip active" id="btnUiAutoClean">Auto (Clean)</button>
+            <button type="button" class="mini-chip" id="btnUiManualAll">Show All Controls</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-group-title">Manual Editors &amp; Tools</div>
+          <div class="settings-grid">
+            <button type="button" class="mini-chip" data-setting-nav="studio">Manual Studio</button>
+            <button type="button" class="mini-chip" data-setting-nav="color">Color Lab</button>
+            <button type="button" class="mini-chip" data-setting-nav="scan">Face Report</button>
+            <button type="button" class="mini-chip" data-setting-click="btnOpenPro">Pro Suite</button>
+            <button type="button" class="mini-chip" data-setting-click="btnOpenAutoPanel">105 Auto Rules</button>
+            <button type="button" class="mini-chip" data-setting-click="btnCamera">Live Camera</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-group-title">Quick Actions</div>
+          <div class="settings-grid">
+            <button type="button" class="mini-chip" data-setting-click="btnCompareCycle">Compare</button>
+            <button type="button" class="mini-chip" data-setting-click="btnUndo">Undo</button>
+            <button type="button" class="mini-chip" data-setting-click="btnRedo">Redo</button>
+            <button type="button" class="mini-chip" data-setting-click="btnMeshQuick">Face Mesh</button>
+            <button type="button" class="mini-chip" data-setting-click="btnFocus">Focus Mode</button>
+            <button type="button" class="mini-chip" data-setting-click="btnSurprise">Surprise Style</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span>Demo Portrait</span>
+          <div class="chip-row">
+            <button type="button" class="mini-chip" data-setting-click="demoManBtn">Men</button>
+            <button type="button" class="mini-chip" data-setting-click="demoWomanBtn">Women</button>
+            <button type="button" class="mini-chip" data-setting-click="btnAutoBest">Auto Best</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span>Language</span>
+          <div class="chip-row">
+            <button type="button" class="mini-chip" data-setting-click="btnLang">EN / हिंग्लिश</button>
+          </div>
+        </div>
+
         <div class="setting-row">
           <span data-i18n="themeLabel">Studio Theme</span>
           <div class="chip-row">
@@ -732,6 +785,7 @@
             <button type="button" class="mini-chip" id="themeDarkBtn">Dark</button>
           </div>
         </div>
+
         <div class="setting-row">
           <span data-i18n="densityLabel">Gallery Size</span>
           <div class="chip-row">
@@ -739,6 +793,7 @@
             <button type="button" class="mini-chip" id="densCompactBtn">Compact</button>
           </div>
         </div>
+
         <div class="setting-row">
           <span data-i18n="backupTitle">Backup &amp; Privacy</span>
           <div class="chip-row">
@@ -747,6 +802,7 @@
             <button type="button" class="mini-chip danger-chip" id="btnWipeData" data-i18n="wipeData">Clear All</button>
           </div>
         </div>
+
         <div class="setting-row">
           <span>Help &amp; Shortcuts</span>
           <div class="chip-row">
