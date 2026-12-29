@@ -519,6 +519,8 @@ input[type='range']::-webkit-slider-thumb {
   border: 2px dashed rgba(255,255,255,0.8); box-shadow: 0 0 0 999px rgba(0,0,0,0.3); pointer-events: none;
 }
 .oval-guide.recording { border-style: solid; border-color: #f3bd6f; }
+.oval-guide.matched { border-style: solid; border-color: #4ade80; box-shadow: 0 0 0 999px rgba(0,0,0,0.22), 0 0 18px rgba(74,222,128,0.55); }
+.mini-chip-auto.active { background: var(--success-soft); border-color: var(--success); color: var(--success); font-weight: 700; }
 .cam-grid {
   position: absolute; inset: 0; pointer-events: none;
   background-image: linear-gradient(rgba(255,255,255,0.28) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.28) 1px, transparent 1px);

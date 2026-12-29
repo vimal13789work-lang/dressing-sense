@@ -3,6 +3,7 @@ import {
   LENS_TINTS, ACCESSORIES, PHOTO_FILTERS, LOOK_PRESETS, FACE_SHAPES,
 } from './catalog.js';
 import { analyzeFaceOffline } from './offline-cv.js';
+import { initMediaPipe, isMediaPipeReady, enrichAnalysisWithMediaPipe } from './mediapipe-engine.js';
 import { StudioRenderer } from './renderer.js';
 import { OfflineHead3D } from './head3d.js';
 import { runRecommendationEngine, aggregateScanProfiles } from './recommendation-engine.js';
@@ -45,6 +46,8 @@ const state = {
   scanCancelled: false,
   scanPrepTimer: null,
   voiceGuide: (() => { try { return localStorage.getItem('ds_voice_guide') !== '0'; } catch { return true; } })(),
+  autoSaveScan: (() => { try { return localStorage.getItem('ds_auto_save_scan') !== '0'; } catch { return true; } })(),
+  camAutoSnap: (() => { try { return localStorage.getItem('ds_cam_auto_snap') !== '0'; } catch { return true; } })(),
   scanTab: 'clips',
   clipDurationSec: 3,
   activeAngleIdx: 0,
@@ -699,6 +702,9 @@ async function analyzeAndApply(imgEl, { demoKey = null, preferredGender = null }
   $('demoWomanBtn').classList.toggle('active', demoKey === 'woman');
 
   state.analysis = analyzeFaceOffline(imgEl, demoKey);
+  if (isMediaPipeReady()) {
+    state.analysis = enrichAnalysisWithMediaPipe(imgEl, state.analysis);
+  }
   state.adjust.yaw = state.analysis.yaw || 0;
   state.adjust.pitch = state.analysis.pitch || 0;
 
@@ -856,6 +862,8 @@ function applyScanFrame(idx, keepConsensus = false) {
 
 async function ingestScanFrames(items) {
   if (!items || !items.length) { showToast('No frames captured.'); return; }
+  setBuildProgress(12, '0/4 Loading offline MediaPipe 478-landmark engine...');
+  await initMediaPipe();
   setBuildProgress(18, `1/4 Analyzing ${items.length} multi-angle frames offline...`);
   await new Promise((r) => setTimeout(r, 20));
 
@@ -868,18 +876,20 @@ async function ingestScanFrames(items) {
     if (!dataUrl) continue;
     try {
       const img = await loadImage(dataUrl);
-      const analysis = analyzeFaceOffline(img, null);
-      // Apply guided angle hint when user recorded a dedicated Left/Right/Up/Down clip
-      // and pure-JS CV underestimated the turned angle
-      if (hintYaw !== undefined) {
-        if (Math.abs(hintYaw) >= 18 && Math.abs(analysis.yaw || 0) < 12) {
-          analysis.yaw = hintYaw;
-        } else if (hintYaw === 0 && Math.abs(analysis.yaw || 0) > 16) {
-          analysis.yaw = Math.round((analysis.yaw || 0) * 0.35);
-        }
+      let analysis = analyzeFaceOffline(img, null);
+      if (isMediaPipeReady()) {
+        analysis = enrichAnalysisWithMediaPipe(img, analysis);
       }
-      if (hintPitch !== undefined) {
-        if (Math.abs(hintPitch) >= 8 && Math.abs(analysis.pitch || 0) < 6) {
+      // Apply guided angle hint ONLY when pure-JS fallback ran (MediaPipe gives exact 4×4 pose!)
+      if (analysis.engine !== 'mediapipe-478') {
+        if (hintYaw !== undefined) {
+          if (Math.abs(hintYaw) >= 18 && Math.abs(analysis.yaw || 0) < 12) {
+            analysis.yaw = hintYaw;
+          } else if (hintYaw === 0 && Math.abs(analysis.yaw || 0) > 16) {
+            analysis.yaw = Math.round((analysis.yaw || 0) * 0.35);
+          }
+        }
+        if (hintPitch !== undefined && Math.abs(hintPitch) >= 8 && Math.abs(analysis.pitch || 0) < 6) {
           analysis.pitch = hintPitch;
         }
       }
@@ -963,10 +973,77 @@ async function handleMultiPhotoUpload(fileList) {
   await ingestScanFrames(urls);
 }
 
+let camAutoSnapTimer = null;
+
+function stopCamAutoSnap() {
+  if (camAutoSnapTimer) { clearInterval(camAutoSnapTimer); camAutoSnapTimer = null; }
+  $('cameraOval')?.classList.remove('matched');
+  if ($('cameraStatusPill')) $('cameraStatusPill').hidden = true;
+}
+
+function syncCamAutoSnapBtn() {
+  const b = $('btnCamAutoSnap');
+  if (!b) return;
+  b.classList.toggle('active', state.camAutoSnap);
+  b.classList.add('mini-chip-auto');
+  b.setAttribute('aria-pressed', String(state.camAutoSnap));
+  b.textContent = state.camAutoSnap ? 'Auto-Snap ON' : 'Auto-Snap OFF';
+}
+
+async function startCamAutoSnap() {
+  stopCamAutoSnap();
+  if (!state.camAutoSnap || !state.cameraStream) return;
+  const pill = $('cameraStatusPill');
+  if (pill) { pill.hidden = false; pill.textContent = 'Loading auto-match…'; }
+  await initMediaPipe();
+  if (!isMediaPipeReady() || !state.cameraStream || $('cameraModal').hidden || !state.camAutoSnap) {
+    if (pill) pill.hidden = true;
+    return;
+  }
+  if (pill) pill.textContent = 'Auto-Snap: Look straight…';
+  let busy = false;
+  let steady = 0;
+  camAutoSnapTimer = setInterval(async () => {
+    if (busy || !state.cameraStream || $('cameraModal').hidden || !state.camAutoSnap || !$('cameraVideo').videoWidth) return;
+    busy = true;
+    try {
+      const url = snapVideoFrame($('cameraVideo'));
+      const im = await loadImage(url);
+      const mp = enrichAnalysisWithMediaPipe(im, { detected: false, yaw: 0, pitch: 0 });
+      if (mp.engine === 'mediapipe-478') {
+        const okPose = Math.abs(mp.yaw || 0) <= 12 && Math.abs(mp.pitch || 0) <= 10;
+        const okEyes = (mp.neutralityScore ?? 100) >= 66;
+        if (okPose && okEyes) {
+          steady++;
+          $('cameraOval')?.classList.add('matched');
+          if (pill) pill.textContent = `Perfect match! Auto-saving… (${steady}/3)`;
+          if (steady >= 3) {
+            stopCamAutoSnap();
+            await captureCameraPhoto();
+            busy = false;
+            return;
+          }
+        } else {
+          steady = 0;
+          $('cameraOval')?.classList.remove('matched');
+          if (pill) pill.textContent = !okEyes ? 'Keep eyes open…' : `Look straight (Yaw ${mp.yaw || 0}°)`;
+        }
+      } else {
+        steady = 0;
+        $('cameraOval')?.classList.remove('matched');
+        if (pill) pill.textContent = 'Center face inside oval…';
+      }
+    } catch {}
+    busy = false;
+  }, 220);
+}
+
 function stopStream(stream) { stream?.getTracks().forEach((tr) => tr.stop()); }
 async function openCamera() {
   $('cameraModal').hidden = false;
   $('cameraError').hidden = true;
+  stopCamAutoSnap();
+  syncCamAutoSnapBtn();
   if (!navigator.mediaDevices?.getUserMedia) {
     $('cameraError').hidden = false;
     $('cameraError').textContent = 'Camera unavailable in this browser. Upload a photo instead.';
@@ -980,6 +1057,7 @@ async function openCamera() {
     });
     $('cameraVideo').srcObject = state.cameraStream;
     $('cameraVideo').style.transform = state.cameraFacing === 'user' ? 'scaleX(-1)' : 'none';
+    if (state.camAutoSnap) startCamAutoSnap();
   } catch (e) {
     $('cameraError').hidden = false;
     $('cameraError').textContent = `Camera permission blocked (${e.name}). Upload a photo instead.`;
@@ -996,6 +1074,7 @@ function snapVideoFrame(video) {
 }
 async function captureCameraPhoto() {
   if (!state.cameraStream || !$('cameraVideo').videoWidth) return;
+  stopCamAutoSnap();
   if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; $('cameraCountdown').hidden = true; }
   $('camFlash').hidden = false;
   setTimeout(() => { $('camFlash').hidden = true; }, 120);
@@ -1068,22 +1147,139 @@ function speakCue(text) {
   } catch {}
 }
 
+let poseAutoTimer = null;
+
+function syncAutoSaveButton() {
+  const b = $('btnPoseAuto');
+  if (!b) return;
+  b.classList.toggle('active', state.autoSaveScan);
+  b.setAttribute('aria-pressed', String(state.autoSaveScan));
+  b.textContent = state.autoSaveScan
+    ? (state.lang === 'hi' ? 'ऑटो-सेव ON' : 'Auto-Save ON')
+    : (state.lang === 'hi' ? 'ऑटो-सेव OFF' : 'Auto-Save OFF');
+}
+
 function stopScanAll() {
   state.scanCancelled = true;
   if (state.scanPrepTimer) { clearInterval(state.scanPrepTimer); state.scanPrepTimer = null; }
+  if (poseAutoTimer) { clearInterval(poseAutoTimer); poseAutoTimer = null; }
   stopVoice();
   $('scanCountdown').hidden = true;
   $('scanProgress').hidden = true;
   $('scanProgressBar').style.width = '0%';
-  $('scanGuide').classList.remove('recording');
+  $('scanGuide').classList.remove('recording', 'matched');
   $('scanDirArrow').classList.remove('pulse');
+  if ($('scanFlash')) $('scanFlash').hidden = true;
   $('btnStopScan').hidden = true;
   $('btnStopAuto').hidden = true;
   $('btnRecordAngle').disabled = false;
   $('btnSnapAngle').disabled = false;
   $('btnUploadAngle').disabled = false;
+  syncAutoSaveButton();
   $('btnStartScan').disabled = false;
   $('btnScan15s').disabled = false;
+}
+
+/**
+ * Hands-free MediaPipe Auto-Match Auto-Save (ON by default inside #scanModal!):
+ * The instant the live webcam face matches the active angle with open eyes,
+ * it flashes, auto-saves the photo, announces the next angle, and auto-builds 3D at 5/5!
+ */
+async function startPoseAutoCapture() {
+  if (!state.scanStream || !state.autoSaveScan || state.scanTab !== 'clips') return;
+  stopScanAll();
+  state.scanCancelled = false;
+  const isHi = state.lang === 'hi';
+  syncAutoSaveButton();
+  $('btnStopScan').hidden = false;
+  $('scanCue').textContent = isHi ? 'ऑफलाइन 478-लैंडमार्क इंजन तैयार हो रहा है…' : 'Starting live auto-match…';
+  await initMediaPipe();
+  if (!isMediaPipeReady() || state.scanCancelled || !state.scanStream || !state.autoSaveScan || state.scanTab !== 'clips') {
+    if (!isMediaPipeReady() && !state.scanCancelled) {
+      $('btnStopScan').hidden = true;
+      $('scanCue').textContent = 'Auto-match unavailable — tap Record (3s) or Snap!';
+    }
+    return;
+  }
+  $('scanGuide').classList.add('recording');
+  $('scanDirArrow').classList.add('pulse');
+
+  const firstIdx = state.clipSlots[state.activeAngleIdx] ? advanceToNextEmptyAngle(state.activeAngleIdx) : state.activeAngleIdx;
+  if (firstIdx >= 0) state.activeAngleIdx = firstIdx;
+  renderScanSlots();
+  let ang = SCAN_ANGLES[state.activeAngleIdx];
+  speakCue(isHi ? `ऑटो-सेव चालू। ${ang.hiVoice}` : `Auto-save active. ${ang.enVoice}`);
+
+  let busy = false;
+  let holdTicks = 0;
+  let cooldownUntil = 0;
+  poseAutoTimer = setInterval(async () => {
+    if (state.scanCancelled || busy || !state.scanStream || $('scanModal').hidden || !$('scanVideo').videoWidth) return;
+    if (Date.now() < cooldownUntil) return;
+    busy = true;
+    try {
+      ang = SCAN_ANGLES[state.activeAngleIdx];
+      const v = $('scanVideo');
+      const dataUrl = snapVideoFrame(v);
+      const im = await loadImage(dataUrl);
+      const mp = enrichAnalysisWithMediaPipe(im, { detected: false, yaw: 0, pitch: 0 });
+      if (mp.engine === 'mediapipe-478') {
+        const y = mp.yaw || 0, p = mp.pitch || 0;
+        const okEyes = (mp.neutralityScore ?? 100) >= 62;
+        let hit = false;
+        if (ang.id === 'front') hit = Math.abs(y) <= 12 && Math.abs(p) <= 10;
+        else if (ang.id === 'left') hit = y <= -18;
+        else if (ang.id === 'right') hit = y >= 18;
+        else if (ang.id === 'up') hit = p >= 8;
+        else if (ang.id === 'down') hit = p <= -8;
+
+        if (hit && okEyes) {
+          holdTicks++;
+          $('scanGuide').classList.add('matched');
+          $('scanCue').textContent = `${ang.arrow} Match locked! Auto-saving… (${y}°/${p}°)`;
+          if (holdTicks >= 2) {
+            holdTicks = 0;
+            cooldownUntil = Date.now() + 800;
+            // Subtle shutter flash so user immediately knows photo was auto-saved!
+            if ($('scanFlash')) {
+              $('scanFlash').hidden = false;
+              setTimeout(() => { if ($('scanFlash')) $('scanFlash').hidden = true; }, 110);
+            }
+            state.clipSlots[state.activeAngleIdx] = {
+              angleId: ang.id,
+              thumbUrl: dataUrl,
+              items: [{ dataUrl, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
+            };
+            const nextIdx = advanceToNextEmptyAngle(state.activeAngleIdx);
+            $('scanGuide').classList.remove('matched');
+            renderScanSlots();
+            haptic(18);
+            if (nextIdx >= 0) {
+              const nxt = SCAN_ANGLES[nextIdx];
+              showToast(`✓ ${ang.label} auto-saved! Next: ${nxt.label}`);
+              speakCue(isHi ? `${ang.hiLabel} सेव हो गया! अब ${nxt.hiVoice}` : `${ang.label} saved! Now ${nxt.enVoice}`);
+            } else {
+              speakCue(isHi ? 'पाँचों एंगल सेव हो गए! 3D हेड मॉडल बन रहा है।' : 'All 5 angles auto-saved! Building your 3D head model.');
+              stopScanAll();
+              showToast('All 5/5 angles auto-saved — building 3D Head!');
+              setTimeout(() => { build3DFrom5Clips(); }, 600);
+            }
+          }
+        } else {
+          holdTicks = 0;
+          $('scanGuide').classList.remove('matched');
+          $('scanCue').textContent = !okEyes
+            ? `${ang.arrow} Open eyes · ${isHi ? ang.hiLabel : ang.label}`
+            : `${ang.arrow} ${isHi ? ang.hiLabel : ang.label} · Live Yaw ${y}° / Pitch ${p}°`;
+        }
+      } else {
+        holdTicks = 0;
+        $('scanGuide').classList.remove('matched');
+        $('scanCue').textContent = `${ang.arrow} Center face inside oval (${isHi ? ang.hiLabel : ang.label})`;
+      }
+    } catch {}
+    busy = false;
+  }, 180);
 }
 
 function runPrepCountdown(subText, voiceText, onReady) {
@@ -1240,6 +1436,9 @@ async function openScanModal() {
   try {
     state.scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
     $('scanVideo').srcObject = state.scanStream;
+    if (state.autoSaveScan && state.scanTab === 'clips') {
+      startPoseAutoCapture();
+    }
   } catch (e) {
     $('scanError').hidden = false;
     $('scanGuide').hidden = true;
@@ -1646,14 +1845,30 @@ function bindEvents() {
   // Stage quick actions
   $('demoManBtn').addEventListener('click', () => loadDemo('man'));
   $('demoWomanBtn').addEventListener('click', () => loadDemo('woman'));
-  $('btn3dModel').addEventListener('click', () => {
+  $('btn3dModel').addEventListener('click', async () => {
     if (state.mode3d) {
       exit3dMode();
       return;
     }
-    if (!head3d.atlasCanvas && state.baseImage && state.analysis) {
-      const frames = state.scanFrames.length ? state.scanFrames : [{ image: state.baseImage, analysis: state.analysis }];
-      head3d.buildAtlas(frames, state.analysis);
+    if (state.baseImage && state.analysis) {
+      const btn = $('btn3dModel');
+      const prevTxt = btn.textContent;
+      if (!isMediaPipeReady() && !state.scanFrames.length) {
+        btn.disabled = true;
+        btn.textContent = 'Building 3D…';
+        showToast('Loading offline 478-landmark 3D engine...');
+        await initMediaPipe();
+        btn.disabled = false;
+        btn.textContent = prevTxt;
+      }
+      if (isMediaPipeReady() && state.analysis.engine !== 'mediapipe-478' && !state.scanFrames.length) {
+        state.analysis = enrichAnalysisWithMediaPipe(state.baseImage, state.analysis);
+        head3d.clearAtlas();
+      }
+      if (!head3d.atlasCanvas) {
+        const frames = state.scanFrames.length ? state.scanFrames : [{ image: state.baseImage, analysis: state.analysis }];
+        head3d.buildAtlas(frames, state.analysis);
+      }
     }
     head3d.reset();
     head3d.showAtlas = false;
@@ -1661,7 +1876,9 @@ function bindEvents() {
     state.hairOn3D = false; // Always show Bare 3D Head FIRST!
     updateStage3dCard();
     renderCanvas();
-    showToast('Step 1: Bare 3D Head ready — rotate & tap Step 2 to apply hair!');
+    showToast(head3d.hasCanonicalFace
+      ? 'Step 1: Real 478-landmark 3D Head ready — rotate & tap Step 2!'
+      : 'Step 1: Bare 3D Head ready — rotate & tap Step 2 to apply hair!');
   });
   $('btnApplyHair3d').addEventListener('click', () => {
     state.hairOn3D = !state.hairOn3D;
@@ -1955,6 +2172,13 @@ function bindEvents() {
       } else $('cameraCountdown').textContent = String(c);
     }, 850);
   });
+  $('btnCamAutoSnap').addEventListener('click', () => {
+    state.camAutoSnap = !state.camAutoSnap;
+    try { localStorage.setItem('ds_cam_auto_snap', state.camAutoSnap ? '1' : '0'); } catch {}
+    syncCamAutoSnapBtn();
+    if (state.camAutoSnap && state.cameraStream) startCamAutoSnap();
+    else stopCamAutoSnap();
+  });
   $('btnCameraCapture').addEventListener('click', captureCameraPhoto);
   // 5-Angle Guided Capture Studio (v3.1)
   $('btnScanVoice').addEventListener('click', () => {
@@ -1992,6 +2216,17 @@ function bindEvents() {
   });
   $('btnStopScan').addEventListener('click', () => { stopScanAll(); renderScanSlots(); });
   $('btnStopAuto').addEventListener('click', () => { stopScanAll(); renderAutoRoadmap(-1, 2); });
+  $('btnPoseAuto').addEventListener('click', () => {
+    state.autoSaveScan = !state.autoSaveScan;
+    try { localStorage.setItem('ds_auto_save_scan', state.autoSaveScan ? '1' : '0'); } catch {}
+    syncAutoSaveButton();
+    if (state.autoSaveScan && state.scanStream && state.scanTab === 'clips') {
+      startPoseAutoCapture();
+    } else {
+      stopScanAll();
+      renderScanSlots();
+    }
+  });
   $('btnBuild5Clip3D').addEventListener('click', build3DFrom5Clips);
   $('btnStartScan').addEventListener('click', () => runTimedScan(10000));
   $('btnScan15s').addEventListener('click', () => runTimedScan(15000));
@@ -2040,6 +2275,7 @@ function bindEvents() {
     const id = b.dataset.close;
     $(id).hidden = true;
     if (id === 'cameraModal') {
+      stopCamAutoSnap();
       if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; $('cameraCountdown').hidden = true; }
       stopStream(state.cameraStream); state.cameraStream = null;
     }
@@ -2199,6 +2435,7 @@ function bindEvents() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); applySnapshot(history.redo(getSnapshot())); return; }
     if (e.key === 'Escape') {
       document.querySelectorAll('.modal-backdrop').forEach((m) => { m.hidden = true; });
+      stopCamAutoSnap();
       if (state.countdownTimer) { clearInterval(state.countdownTimer); state.countdownTimer = null; $('cameraCountdown').hidden = true; }
       stopScanAll();
       stopStream(state.cameraStream); state.cameraStream = null;
@@ -2260,6 +2497,8 @@ async function init() {
   applyLanguage();
   await loadDemo('man');
   pushHistory();
+  // Quietly warm up self-hosted 478-landmark MediaPipe engine in background
+  setTimeout(() => { initMediaPipe().catch(() => {}); }, 800);
 }
 
 init();

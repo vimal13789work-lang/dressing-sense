@@ -4,7 +4,7 @@
 
 > **Strict Offline Guarantee:** Every HTTP `POST` upload is rejected with `405`, and a strict Content-Security-Policy (`default-src 'self'; connect-src 'self'; img-src 'self' data: blob:`) prevents your photos or video scans from ever leaving your device.
 
-## Highlights (v3.1 — Calm 5-Angle Voice Capture + WebGL 3D Engine)
+## Highlights (v4.1 — MediaPipe 478 3D + Feathered Blend + Instant Auto-Save Cameras)
 
 ### 1. Mobile-First Native UX (Designed for 95% Mobile Use)
 - Sticky edge-to-edge **3:4 portrait stage** with safe-area insets (`viewport-fit=cover`, `100dvh`)
@@ -12,31 +12,28 @@
 - Fixed **5-tab thumb-zone bottom navigation bar** (`Styles`, `Studio`, `Color`, `Scan`, `Saved`)
 - Multi-touch gestures: **1-finger drag**, **2-finger pinch-to-zoom & twist-to-rotate**, **double-tap reset**, **press-and-hold original peek**, and haptic feedback
 - Responsive desktop upgrade (`>= 1024px`) with sticky side-by-side studio layout
-- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v8)
+- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v11)
 - **Light & Dark studio themes**, **Normal & Compact gallery density**, **Focus mode**, **Command Palette (`Ctrl+K`)**, **14 Keyboard Shortcuts (`?`)**, and full **EN / हिंग्लिश** bilingual UI
 
-### 2. Built-in 100% Offline Computer Vision & Parametric WebGL 3D Engine
-- **`offline-cv.js`** (Pure-JS pixel engine — no MediaPipe CDN needed):
-  - Inclusive YCbCr + RGB skin-tone segmentation & contour profiling
-  - Face shape classifier (`Oval`, `Round`, `Square`, `Heart`, `Diamond`, `Oblong`)
-  - **Golden Ratio (1.618)** score, **Facial Symmetry %**, **Facial Thirds** breakdown, **Length/Width** & **Jaw Balance**
-  - **Skin Undertone** (`Warm`/`Cool`/`Neutral`), **Skin Depth**, & **Natural Hair Color** hex sampling
-  - **Photo Quality Audit** (Lighting, Contrast, Framing, Sharpness Laplacian)
-- **`face3d-engine.js`** (Parametric 3D Face Property & Morph Engine):
-  - Combines face shape, length/width ratio, jaw ratio, forehead ratio, thirds bias, and undertone from 1 photo, **multiple photos (2–15)**, or a **blur-filtered video scan** into a unified 3D morph vector (`rx`, `ry`, `rz`, `jawTaper`, `jawSquareness`, `cheekProminence`, `noseRelief`, `chinRelief`)
-  - Generates a unique Face-Structure Fingerprint ID (e.g. `DS-OVA-138-80-84`) and undertone-matched studio fill light tint
-- **`head3d.js`** (Native **WebGL 1.0** Closed 360° Head + Z-Buffered Curved 3D Hair Shell — zero Three.js/CDNs):
-  - Smooth `48×64` closed anatomical head mesh with sculpted rounded jaw/chin, subtle ears, 3-point GLSL studio lighting, and true Z-buffering (plus automatic Canvas2D fallback)
-  - Real photo perimeter color sampling (`sampleFaceEdgeColors`), wide blurred skin/hair spill blending, smooth elliptical feathering, under-chin AO shadow, and procedural rear-hair streaks
+### 2. Self-Hosted 100% Offline MediaPipe 478-Landmark & WebGL 3D Engine
+- **`mediapipe-engine.js`** (100% self-hosted Apache 2.0 in `/vendor/mediapipe/` — **\$0, zero CDN, zero uploads**):
+  - **`face_landmarker.task` (3.6 MB)**: **478 exact 3D facial landmarks**, **52 expression blendshapes** (auto-rejects blinking/open-mouth frames), and **exact 4×4 transformation matrix** (real metric `yaw`/`pitch`/`roll`)
+  - **`hair_segmenter.tflite` (764 KB)**: local pixel-accurate old-hair segmentation mask to cleanly suppress original hair behind Stage 2 3D styles
+  - Uses strict `'wasm-unsafe-eval'` CSP (no JS `eval()`) with automatic fallback to `offline-cv.js`
+- **`offline-cv.js`** (Pure-JS pixel fallback & color/lighting analyzer):
+  - Skin tone, undertone (`Warm`/`Cool`/`Neutral`), depth, natural hair color hex, and photo quality audit
+- **`face-topology.js` & `face3d-engine.js`**:
+  - Official **468-vertex / 854-triangle MediaPipe canonical face mesh** + parametric 3D skull morph vector (`DS-...` fingerprint ID)
+- **`head3d.js`** (Native **WebGL 1.0** Real 468-Vertex Face + Closed 360° Skull + Dual-Layer Volumetric 3D Hair Shell):
+  - Exact 1:1 `1024×1024` POT texture UV projection onto real 3D nose bridge, eyes, lips, cheeks & jawline (`MP478 3D` mode) with **closed eye/mouth caps** and **feathered `FACE_OVAL` alpha blending** melting seamlessly into the 360° skull bust
+  - **Normal-weighted multi-view UV baking** blending Left/Right angled cheek/temple triangles from your 5 clips
   - **Strict 2-Stage 3D Workflow**:
-    - **Stage 1 (`Bare 3D Head`)**: Inspect the sculpted 360° bare head first with `Show Atlas`, `Wireframe`, `Auto Spin`, and live `Face UV Size` / `UV Shift Y` calibration sliders
-    - **Stage 2 (`Apply Hair on 3D →`)**: Locks a `36×48` Z-buffered curved 3D hair shell aligned mathematically from `overlay-meta.json` onto the forehead hairline
-- **Calm 5-Angle Guided Capture Studio + Offline Voice Coach (`v3.1`)**:
-  - **5 Separate Short Clips (`3s` or `4s` each — Default Easy Mode)**: Record or upload `Front`, `Left`, `Right`, `Up`, and `Down` independently at your own pace with thumbnail checkmarks, retake support, and Laplacian sharpness filtering keeping the best 3 frames per angle
-  - **100% Offline Voice Coach (`window.speechSynthesis`)**: Hindi (`hi-IN`) & English (`en-IN`) spoken prompts with `Voice ON/OFF` toggle, big directional arrow banner (`● / ← / → / ↑ / ↓`), upfront plan summary, and calm `3-2-1` prep countdown
-  - **Auto Video Mode**: Equal calm steps — **`10s Calm (2s/angle)`** and **`15s Slow (3s/angle)`** with live 5-step roadmap chips & per-step hold timer
-  - **Gallery Mode**: Full video upload (blur-filtered 24 → sharpest 14 frames) or `2–15` multi-photo upload
-  - Multi-frame consensus face profile (`aggregateScanProfiles`) with median `faceWidth` smoothing, Auto-Turntable playback & angle frame scrubber
+    - **Stage 1 (`Bare 3D Head`)**: Inspect the bare 3D head first with `Show Atlas`, crisp green 468-vertex `Wireframe` overlay, `Auto Spin`, and live `Face UV Size` / `UV Shift Y` calibration sliders
+    - **Stage 2 (`Apply Hair on 3D →`)**: Renders **dual-layer volumetric Z-buffered hair shells** (`1.048` inner density root shell + `1.082` outer strand shell) draping naturally over the tucked forehead with optional old-hair suppression
+- **Calm 5-Angle Guided Capture Studio + Instant Auto-Save (`v4.1`)**:
+  - **Instant `Auto-Save ON` (default!)**: Opening the scan camera automatically watches live MediaPipe `yaw`/`pitch` + open-eye blendshapes; the moment your face matches each angle (`Front → Left → Right → Up → Down`), the oval turns **emerald green**, flashes, **auto-saves the photo**, speaks the next angle, and **auto-builds your 3D Head Model at 5/5!**
+  - **Live Camera `Auto-Snap ON`**: Normal selfie camera also auto-snaps straight open-eye portraits cleanly without tapping the shutter!
+  - **5 Separate Short Clips (`3s` / `4s`)**, **100% Offline Voice Coach (`window.speechSynthesis` Hindi/EN)**, **`10s Calm (2s/angle)` / `15s Slow (3s/angle)` Auto Video**, and **Gallery upload** (`Upload Full Video` blur-filtered 24 → sharpest 14, or `Multi Photos 2–15`)
 
 ### 3. Multi-Factor Style Recommendation Engine (`recommendation-engine.js`)
 - Weighted scoring across **Face Shape (45%)**, **Height/Width Proportion (25%)**, **Forehead/Fringe Balance (15%)**, and **Jaw Softening (15%)**
@@ -74,13 +71,16 @@ server.js                         # Hardened static offline HTTP server (CSP + 4
 public/
   index.html                      # Mobile-first shell + strict CSP meta
   styles.css                      # Light/Dark responsive mobile-first design system
-  manifest.json & sw.js           # Offline-first PWA support (v7 cache)
+  manifest.json & sw.js           # Offline-first PWA support (v9 cache)
+  vendor/mediapipe/               # Self-hosted Apache-2.0 WASM + face_landmarker.task + hair_segmenter.tflite
   js/
-    app.js                        # Orchestrator, gestures, camera/scan, 2-stage 3D flow, modals
+    app.js                        # Orchestrator, gestures, camera/5-angle scan, Pose Auto, 2-stage 3D flow
     catalog.js                    # 11 hairstyles, shades, ombre, beards, eyewear, filters, presets
-    offline-cv.js                 # Built-in 100% offline pure-JS face analysis engine
-    face3d-engine.js              # Parametric 3D face-property & morph vector engine
-    head3d.js                     # Native WebGL 1.0 360° anatomical head & Z-buffered hair shell
+    mediapipe-engine.js           # Offline 478-landmark FaceLandmarker + 764KB Hair Segmenter
+    face-topology.js              # Official 468-vertex / 854-triangle MediaPipe canonical topology
+    offline-cv.js                 # Built-in pure-JS pixel fallback & color/lighting analyzer
+    face3d-engine.js              # Parametric 3D skull morph vector engine
+    head3d.js                     # Native WebGL 1.0 MP478 canonical face + 360° skull + dual-layer hair shell
     recommendation-engine.js      # Multi-factor salon scoring engine & consensus aggregator
     renderer.js                   # Canvas compositor, bokeh, brush mask, compare & exporters
     overlays-svg.js               # Vector beard, eyewear, and hair accessory renderers

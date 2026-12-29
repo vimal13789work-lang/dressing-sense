@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
   <meta name="theme-color" content="#1b1815" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -580,8 +580,9 @@
       <div class="camera-stage" id="cameraStage">
         <video id="cameraVideo" autoplay playsinline muted></video>
         <div class="cam-flash" id="camFlash" hidden></div>
-        <div class="oval-guide" aria-hidden="true"></div>
+        <div class="oval-guide" id="cameraOval" aria-hidden="true"></div>
         <div class="cam-grid" id="camGrid" hidden></div>
+        <div class="scan-cue" id="cameraStatusPill" hidden>Auto-Snap: Look straight…</div>
         <div class="countdown-overlay" id="cameraCountdown" hidden>3</div>
         <div class="camera-error" id="cameraError" role="alert" hidden></div>
       </div>
@@ -589,6 +590,7 @@
         <button type="button" class="mini-chip" id="btnCamFlip">Switch Cam</button>
         <button type="button" class="mini-chip" id="btnCamGrid">Grid</button>
         <button type="button" class="mini-chip" id="btnCamTimer">3s Timer</button>
+        <button type="button" class="mini-chip active" id="btnCamAutoSnap" aria-pressed="true">Auto-Snap ON</button>
         <button type="button" class="mini-chip mini-chip-accent" id="btnCameraCapture">Capture</button>
       </div>
     </div>
@@ -616,6 +618,7 @@
 
       <div class="camera-stage scan-stage">
         <video id="scanVideo" autoplay playsinline muted></video>
+        <div class="cam-flash" id="scanFlash" hidden></div>
         <div class="oval-guide" id="scanGuide"></div>
         <div class="scan-dir-banner" id="scanDirBanner">
           <span class="scan-dir-arrow" id="scanDirArrow">●</span>
@@ -632,7 +635,7 @@
 
       <!-- Pane 1: 5 Separate Short Clips / Photos (Recommended & Calmest) -->
       <div class="scan-pane" id="scanPaneClips">
-        <p class="scan-brief" id="scanClipsBrief">Record or upload 5 short clips (3–4s each): Front, Left, Right, Up &amp; Down — no rushing!</p>
+        <p class="scan-brief" id="scanClipsBrief">Auto-Save ON: just look at each angle and the app saves it automatically — or tap Record/Upload anytime!</p>
         <div class="scan-slots-grid" id="scanSlotsGrid"></div>
         <div class="scan-active-info" id="scanActiveInfo"></div>
         <div class="scan-controls-row">
@@ -643,6 +646,7 @@
           <button type="button" class="mini-chip mini-chip-accent" id="btnRecordAngle">Record Front (3s)</button>
           <button type="button" class="mini-chip" id="btnSnapAngle">Snap</button>
           <button type="button" class="mini-chip" id="btnUploadAngle">Upload</button>
+          <button type="button" class="mini-chip mini-chip-auto active" id="btnPoseAuto" aria-pressed="true" title="Auto-save photo as soon as face matches target angle">Auto-Save ON</button>
           <button type="button" class="mini-chip mini-chip-danger" id="btnStopScan" hidden>Stop</button>
         </div>
         <button type="button" class="btn-build-3d" id="btnBuild5Clip3D" disabled>Build 3D Head Model (0/5)</button>

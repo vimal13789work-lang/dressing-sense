@@ -12,6 +12,8 @@
  */
 
 import { extractFace3DProps, morphedAnatomicalPoint } from './face3d-engine.js';
+import { FACE_TRIS, FACE_OVAL } from './face-topology.js';
+import { createHairSuppressedCanvas } from './mediapipe-engine.js';
 
 export class OfflineHead3D {
   constructor() {
@@ -39,8 +41,14 @@ export class OfflineHead3D {
     this.program = null;
     this.wireProgram = null;
     this.headBuffers = null;
+    this.faceBuffers = null;
+    this.hairInnerBuffers = null;
     this.hairBuffers = null;
+    this.hasCanonicalFace = false;
     this.headTex = null;
+    this.faceTex = null;
+    this.faceTexNoHair = null;
+    this.hasHairSuppressedTex = false;
     this.hairTex = null;
     this.hairTexKey = '';
     this.initWebGL();
@@ -75,6 +83,7 @@ export class OfflineHead3D {
         uniform sampler2D uTex;
         uniform float uOpacity;
         uniform float uIsHair;
+        uniform float uShadeMul;
         uniform vec3 uKeyDir;
         uniform vec3 uFillDir;
         uniform vec3 uKeyTint;
@@ -83,14 +92,15 @@ export class OfflineHead3D {
         void main() {
           vec4 tex = texture2D(uTex, vUV);
           if (uIsHair > 0.5 && tex.a < 0.05) discard;
+          if (tex.a < 0.02) discard;
           vec3 N = normalize(vNorm);
           float diffKey = max(dot(N, normalize(uKeyDir)), 0.0);
           float diffFill = max(dot(N, normalize(uFillDir)), 0.0);
-          float rim = pow(1.0 - max(N.z, 0.0), 2.6);
+          float rim = pow(1.0 - max(N.z, 0.0), 2.5);
           float light = uIsHair > 0.5
-            ? (0.78 + diffKey * 0.28 + diffFill * 0.12 + rim * 0.16)
-            : (0.64 + diffKey * 0.34 + diffFill * 0.16 + rim * 0.12);
-          vec3 col = tex.rgb * light * (uIsHair > 0.5 ? vec3(1.0) : uKeyTint);
+            ? (0.76 + diffKey * 0.30 + diffFill * 0.14 + rim * 0.18)
+            : (0.72 + diffKey * 0.30 + diffFill * 0.15 + rim * 0.08);
+          vec3 col = tex.rgb * light * uShadeMul * (uIsHair > 0.5 ? vec3(1.0) : uKeyTint);
           gl_FragColor = vec4(col, tex.a * uOpacity);
         }
       `;
@@ -114,10 +124,13 @@ export class OfflineHead3D {
 
       this.glCanvas = c;
       this.gl = gl;
-      this.headTex = createTexture(gl);
-      this.hairTex = createTexture(gl);
+      this.headTex = createTexture(gl, false);
+      this.faceTex = createTexture(gl, true);
+      this.faceTexNoHair = createTexture(gl, true);
+      this.hairTex = createTexture(gl, false);
       this.headBuffers = buildHeadGeometry(gl);
-      this.hairBuffers = buildHairShellGeometry(gl);
+      this.hairInnerBuffers = buildHairShellGeometry(gl, 32, 44, null, 1.048);
+      this.hairBuffers = buildHairShellGeometry(gl, 36, 48, null, 1.082);
       this.glReady = true;
     } catch (err) {
       console.warn('WebGL unavailable, falling back to Canvas2D 3D view:', err);
@@ -168,6 +181,8 @@ export class OfflineHead3D {
     this.consensus = null;
     this.rawFrames = [];
     this.showAtlas = false;
+    this.hasCanonicalFace = false;
+    this.hasHairSuppressedTex = false;
   }
 
   /**
@@ -364,10 +379,36 @@ export class OfflineHead3D {
 
     // Extract real face-property morph vector & dynamically rebuild smooth 48x64 WebGL 3D head mesh!
     this.faceProps = extractFace3DProps(analysis, valid.length);
+    this.hasCanonicalFace = false;
+    this.hasHairSuppressedTex = false;
+
+    const mpPrimary = [...valid]
+      .filter((f) => f.analysis?.landmarks?.length >= 468)
+      .sort((a, b) => Math.abs(a.analysis.yaw || 0) - Math.abs(b.analysis.yaw || 0))[0];
+
     if (this.glReady && this.gl && this.headTex) {
       uploadTexture(this.gl, this.headTex, atlas, false);
       this.headBuffers = buildHeadGeometry(this.gl, 48, 64, this.faceProps.morph);
-      this.hairBuffers = buildHairShellGeometry(this.gl, 36, 48, this.faceProps.morph);
+      this.hairInnerBuffers = buildHairShellGeometry(this.gl, 32, 44, this.faceProps.morph, 1.048);
+      this.hairBuffers = buildHairShellGeometry(this.gl, 36, 48, this.faceProps.morph, 1.082);
+
+      if (mpPrimary && this.faceTex) {
+        const iw = mpPrimary.image.naturalWidth || mpPrimary.image.width || 864;
+        const ih = mpPrimary.image.naturalHeight || mpPrimary.image.height || 1152;
+        const bakedFace = bakeMultiViewFaceTexture(mpPrimary, valid);
+        uploadTexture(this.gl, this.faceTex, bakedFace, false);
+        this.faceBuffers = buildMediaPipeFaceGeometry(this.gl, mpPrimary.analysis.landmarks, iw, ih, this.faceProps.morph);
+        this.hasCanonicalFace = !!this.faceBuffers;
+
+        // Stage 2 optional old-hair suppression via self-hosted 764 KB Hair Segmenter
+        if (this.faceTexNoHair) {
+          try {
+            const suppressed = createHairSuppressedCanvas(bakedFace, skinHex);
+            uploadTexture(this.gl, this.faceTexNoHair, suppressed, false);
+            this.hasHairSuppressedTex = true;
+          } catch {}
+        }
+      }
     }
 
     this.atlasCanvas = atlas;
@@ -382,7 +423,7 @@ export class OfflineHead3D {
       hasDown,
       coveragePct: Math.min(100, Math.round(45 + (hasLeft ? 20 : 0) + (hasRight ? 20 : 0) + (hasCenter ? 10 : 0) + ((hasUp || hasDown) ? 5 : 0))),
       builtAt: Date.now(),
-      engine: this.glReady ? 'WebGL 3D' : 'Canvas2D',
+      engine: this.hasCanonicalFace ? 'MediaPipe 478' : (this.glReady ? 'WebGL 3D' : 'Canvas2D'),
       idCode: this.faceProps.idCode,
       summaryLabel: this.faceProps.summaryLabel,
     };
@@ -495,7 +536,7 @@ export class OfflineHead3D {
     // Crisp top-right angle + engine badge
     const yDeg = Math.round((this.rotY * 180) / Math.PI);
     const pDeg = Math.round((this.rotX * 180) / Math.PI);
-    const engineName = this.glReady ? '3D WebGL' : '3D';
+    const engineName = this.hasCanonicalFace ? 'MP478 3D' : (this.glReady ? '3D WebGL' : '3D');
     const stageTxt = showHair ? `${engineName} + Hair` : `${engineName} Bare`;
     const label = `${stageTxt} · ${yDeg}°/${pDeg}°`;
     ctx.save();
@@ -527,9 +568,12 @@ export class OfflineHead3D {
     const mvp = mat4Mul(proj, mat4Mul(view, rotM));
     const normMat = mat3FromMat4(rotM);
 
-    // 1. Draw closed 360° anatomical head bust!
+    // 1. Draw closed 360° anatomical skull + ears + neck bust!
     gl.useProgram(this.program);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMVP'), false, mvp);
+    const skullMVP = this.hasCanonicalFace
+      ? mat4Mul(mvp, mat4Translate(0, 0, -0.06))
+      : mvp;
+    gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMVP'), false, skullMVP);
     gl.uniformMatrix3fv(gl.getUniformLocation(this.program, 'uNormMat'), false, normMat);
     const tint = this.faceProps?.keyTint || [1.0, 1.0, 1.0];
     gl.uniform3f(gl.getUniformLocation(this.program, 'uKeyDir'), 0.45, 0.55, 0.90);
@@ -537,6 +581,7 @@ export class OfflineHead3D {
     gl.uniform3f(gl.getUniformLocation(this.program, 'uKeyTint'), tint[0], tint[1], tint[2]);
     gl.uniform1f(gl.getUniformLocation(this.program, 'uOpacity'), 1.0);
     gl.uniform1f(gl.getUniformLocation(this.program, 'uIsHair'), 0.0);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'uShadeMul'), 1.0);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.headTex);
@@ -545,7 +590,19 @@ export class OfflineHead3D {
     bindGeometry(gl, this.program, this.headBuffers);
     gl.drawElements(gl.TRIANGLES, this.headBuffers.count, gl.UNSIGNED_SHORT, 0);
 
-    // 2. Stage 2 ONLY: Draw curved Z-buffered 3D Hair Shell mesh wrapping around the skull!
+    // 1b. Draw REAL MediaPipe 468-vertex canonical face mesh with exact photo UV projection!
+    if (this.hasCanonicalFace && this.faceBuffers) {
+      gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMVP'), false, mvp);
+      const useNoHair = showHair && this.hasHairSuppressedTex && this.faceTexNoHair;
+      gl.bindTexture(gl.TEXTURE_2D, useNoHair ? this.faceTexNoHair : this.faceTex);
+      gl.uniform1f(gl.getUniformLocation(this.program, 'uOpacity'), 1.0);
+      gl.uniform1f(gl.getUniformLocation(this.program, 'uIsHair'), 0.0);
+      gl.uniform1f(gl.getUniformLocation(this.program, 'uShadeMul'), 1.02);
+      bindGeometry(gl, this.program, this.faceBuffers);
+      gl.drawElements(gl.TRIANGLES, this.faceBuffers.count, gl.UNSIGNED_SHORT, 0);
+    }
+
+    // 2. Stage 2 ONLY: Dual-layer volumetric Z-buffered 3D Hair Shell wrapping the cranium!
     if (showHair && hairCanvas) {
       this.syncHairTexture(
         hairCanvas,
@@ -553,32 +610,53 @@ export class OfflineHead3D {
         analysis.naturalHairHex || '#201a16',
         state.overlayMeta[state.selectedStyleId]
       );
-      gl.uniform1f(gl.getUniformLocation(this.program, 'uOpacity'), (state.adjust.opacity || 97) / 100);
-      gl.uniform1f(gl.getUniformLocation(this.program, 'uIsHair'), 1.0);
-      gl.bindTexture(gl.TEXTURE_2D, this.hairTex);
-
-      // Slight user scale adjustment on the 3D hair shell
+      const userOp = (state.adjust.opacity || 97) / 100;
       const s = 1.0 + ((state.adjust.scale || 100) - 100) * 0.0022;
       const sy = ((state.adjust.offsetY || 0) / 1152) * -0.45;
       const hairModel = mat4Mul(mat4Translate(0, sy, 0), mat4Scale(s, s, s));
       const hairMVP = mat4Mul(mvp, hairModel);
       gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMVP'), false, hairMVP);
+      gl.uniform1f(gl.getUniformLocation(this.program, 'uIsHair'), 1.0);
+      gl.bindTexture(gl.TEXTURE_2D, this.hairTex);
 
+      // Inner density shell (adds realistic root thickness & blocks crown see-through)
+      if (this.hairInnerBuffers) {
+        gl.uniform1f(gl.getUniformLocation(this.program, 'uOpacity'), userOp * 0.85);
+        gl.uniform1f(gl.getUniformLocation(this.program, 'uShadeMul'), 0.72);
+        bindGeometry(gl, this.program, this.hairInnerBuffers);
+        gl.drawElements(gl.TRIANGLES, this.hairInnerBuffers.count, gl.UNSIGNED_SHORT, 0);
+      }
+
+      // Outer crisp strand volume shell
+      gl.uniform1f(gl.getUniformLocation(this.program, 'uOpacity'), userOp);
+      gl.uniform1f(gl.getUniformLocation(this.program, 'uShadeMul'), 1.0);
       bindGeometry(gl, this.program, this.hairBuffers);
       gl.drawElements(gl.TRIANGLES, this.hairBuffers.count, gl.UNSIGNED_SHORT, 0);
     }
 
-    // Optional wireframe mesh overlay
+    // Optional wireframe mesh overlay (shows real 468-vertex MediaPipe mesh when active!)
     if (this.showWireframe && this.wireProgram) {
+      gl.disable(gl.DEPTH_TEST);
       gl.useProgram(this.wireProgram);
-      gl.uniformMatrix4fv(gl.getUniformLocation(this.wireProgram, 'uMVP'), false, mvp);
-      gl.uniform4f(gl.getUniformLocation(this.wireProgram, 'uColor'), 0.88, 0.70, 0.42, 0.35);
       const loc = gl.getAttribLocation(this.wireProgram, 'aPos');
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.headBuffers.pos);
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.headBuffers.wireIdx);
-      gl.drawElements(gl.LINES, this.headBuffers.wireCount, gl.UNSIGNED_SHORT, 0);
+      if (this.hasCanonicalFace && this.faceBuffers) {
+        gl.uniformMatrix4fv(gl.getUniformLocation(this.wireProgram, 'uMVP'), false, mvp);
+        gl.uniform4f(gl.getUniformLocation(this.wireProgram, 'uColor'), 0.38, 0.94, 0.62, 0.58);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.faceBuffers.pos);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.faceBuffers.wireIdx);
+        gl.drawElements(gl.LINES, this.faceBuffers.wireCount, gl.UNSIGNED_SHORT, 0);
+      } else {
+        gl.uniformMatrix4fv(gl.getUniformLocation(this.wireProgram, 'uMVP'), false, skullMVP);
+        gl.uniform4f(gl.getUniformLocation(this.wireProgram, 'uColor'), 0.88, 0.70, 0.42, 0.35);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.headBuffers.pos);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.headBuffers.wireIdx);
+        gl.drawElements(gl.LINES, this.headBuffers.wireCount, gl.UNSIGNED_SHORT, 0);
+      }
+      gl.enable(gl.DEPTH_TEST);
     }
 
     dstCtx.drawImage(this.glCanvas, 0, 0, cw, ch);
@@ -650,8 +728,8 @@ function buildHeadGeometry(gl, latSegs = 36, lonSegs = 48, morph = null) {
   return buildParametricSphere(gl, latSegs, lonSegs, 1.0, false, morph);
 }
 
-function buildHairShellGeometry(gl, latSegs = 28, lonSegs = 40, morph = null) {
-  return buildParametricSphere(gl, latSegs, lonSegs, 1.042, true, morph);
+function buildHairShellGeometry(gl, latSegs = 28, lonSegs = 40, morph = null, radiusMul = 1.055) {
+  return buildParametricSphere(gl, latSegs, lonSegs, radiusMul, true, morph);
 }
 
 function buildParametricSphere(gl, latSegs, lonSegs, radiusMul, clipNeck, morph = null) {
@@ -755,10 +833,10 @@ function createProgram(gl, vsSrc, fsSrc) {
   return p;
 }
 
-function createTexture(gl) {
+function createTexture(gl, clampX = false) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, clampX ? gl.CLAMP_TO_EDGE : gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -899,3 +977,256 @@ function sampleFaceEdgeColors(img, a) {
     return { midHex: a?.skinHex || '#b88464', edgeHex: null };
   }
 }
+
+/* ---------- MediaPipe 468-Vertex Canonical Face Mesh & Multi-View UV Baker (v4.0) ---------- */
+
+function buildMediaPipeFaceGeometry(gl, lm, imgW, imgH, morph = null) {
+  if (!gl || !lm || lm.length < 468) return null;
+  const aspectY = imgH / Math.max(1, imgW);
+  const rx = morph?.rx || 0.84;
+  const ry = morph?.ry || 1.10;
+  const rz = morph?.rz || 0.92;
+
+  const pL = lm[234];
+  const pR = lm[454];
+  const pTop = lm[10];
+  const pBot = lm[152];
+
+  const cx = (pL.x + pR.x) * 0.5;
+  const cy = (pTop.y + pBot.y) * 0.5;
+  const cz = (pL.z + pR.z) * 0.5;
+  const faceW = Math.max(0.08, Math.hypot((pR.x - pL.x), (pR.y - pL.y) * aspectY));
+  // Fit face width tightly inside our sculpted 360° skull bust so ears, hairline & hair shell wrap cleanly
+  const scale = 1.24 / faceW;
+
+  // Build vertex positions (468 face points + 3 synthetic cap centroids: left eye, right eye, mouth)
+  const baseCount = 468;
+  const extraCaps = [
+    [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], // Left eye loop
+    [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398], // Right eye loop
+    [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95], // Inner lips
+  ];
+  const count = baseCount + extraCaps.length;
+  const pos = new Float32Array(count * 3);
+  const uv = new Float32Array(count * 2);
+  const norm = new Float32Array(count * 3);
+  const ovalSet = new Set(FACE_OVAL);
+
+  const projectVertex = (px, py, pz, isOval = false) => {
+    const x = (px - cx) * scale;
+    const y = -((py - cy) * aspectY) * scale - 0.03;
+    // Exact underlying ellipsoid surface Z so face hugs the skull smoothly (zero floating mask!)
+    const nx = x / (rx * 1.02);
+    const ny = y / (ry * 1.02);
+    const r2 = nx * nx + ny * ny;
+    const skullZ = Math.sqrt(Math.max(0.06, 1.0 - Math.min(0.94, r2))) * rz;
+    // Layer true MediaPipe 3D nose/brow/cheek/lip relief gently on top of the skull
+    const reliefZ = -(pz - cz) * scale * 0.36;
+    // Tuck upper forehead & outer oval rim back so curved hair shell drapes cleanly OVER forehead!
+    const foreheadTuck = y > 0.22 ? Math.min(0.065, (y - 0.22) * 0.14) : 0.0;
+    const edgeTuck = isOval ? -0.065 : 0.022;
+    return [x, y, skullZ + reliefZ + edgeTuck - foreheadTuck];
+  };
+
+  for (let i = 0; i < baseCount; i++) {
+    const p = lm[i];
+    const [x, y, z] = projectVertex(p.x, p.y, p.z, ovalSet.has(i));
+    pos[i * 3] = x;
+    pos[i * 3 + 1] = y;
+    pos[i * 3 + 2] = z;
+    uv[i * 2] = Math.max(0, Math.min(1, p.x));
+    uv[i * 2 + 1] = Math.max(0, Math.min(1, p.y));
+  }
+
+  // Build synthetic centers for left eye, right eye, and inner lips so ZERO hollow holes appear
+  const capTris = [];
+  extraCaps.forEach((loop, cIdx) => {
+    let sx = 0, sy = 0, sz = 0;
+    for (const li of loop) {
+      sx += lm[li].x; sy += lm[li].y; sz += lm[li].z;
+    }
+    const mx = sx / loop.length, my = sy / loop.length, mz = sz / loop.length;
+    const ci = baseCount + cIdx;
+    const [x, y, z] = projectVertex(mx, my, mz, false);
+    pos[ci * 3] = x; pos[ci * 3 + 1] = y; pos[ci * 3 + 2] = z;
+    uv[ci * 2] = Math.max(0, Math.min(1, mx));
+    uv[ci * 2 + 1] = Math.max(0, Math.min(1, my));
+    for (let k = 0; k < loop.length; k++) {
+      capTris.push(ci, loop[k], loop[(k + 1) % loop.length]);
+    }
+  });
+
+  // Compute smooth outward vertex normals from all 854 base triangles + eye/mouth fan caps
+  const allTris = new Uint16Array(FACE_TRIS.length + capTris.length);
+  allTris.set(FACE_TRIS, 0);
+  allTris.set(capTris, FACE_TRIS.length);
+
+  const triCount = allTris.length / 3;
+  const idx = new Uint16Array(allTris.length);
+  const wireArr = [];
+  for (let t = 0; t < triCount; t++) {
+    let a = allTris[t * 3];
+    let b = allTris[t * 3 + 1];
+    let c = allTris[t * 3 + 2];
+
+    const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2];
+    const ux = pos[b * 3] - ax, uy = pos[b * 3 + 1] - ay, uz = pos[b * 3 + 2] - az;
+    const vx = pos[c * 3] - ax, vy = pos[c * 3 + 1] - ay, vz = pos[c * 3 + 2] - az;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+
+    if (nz < 0) {
+      const tmp = b; b = c; c = tmp;
+      nx = -nx; ny = -ny; nz = -nz;
+    }
+
+    idx[t * 3] = a; idx[t * 3 + 1] = b; idx[t * 3 + 2] = c;
+    norm[a * 3] += nx; norm[a * 3 + 1] += ny; norm[a * 3 + 2] += nz;
+    norm[b * 3] += nx; norm[b * 3 + 1] += ny; norm[b * 3 + 2] += nz;
+    norm[c * 3] += nx; norm[c * 3 + 1] += ny; norm[c * 3 + 2] += nz;
+
+    if (t < FACE_TRIS.length / 3 && t % 2 === 0) {
+      wireArr.push(a, b, b, c, c, a);
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const lx = norm[i * 3], ly = norm[i * 3 + 1], lz = norm[i * 3 + 2];
+    const l = Math.hypot(lx, ly, lz) || 1;
+    norm[i * 3] = lx / l;
+    norm[i * 3 + 1] = ly / l;
+    norm[i * 3 + 2] = lz / l;
+  }
+
+  const mkBuf = (type, arr) => {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(type, buf);
+    gl.bufferData(type, arr, gl.STATIC_DRAW);
+    return buf;
+  };
+
+  return {
+    pos: mkBuf(gl.ARRAY_BUFFER, pos),
+    norm: mkBuf(gl.ARRAY_BUFFER, norm),
+    uv: mkBuf(gl.ARRAY_BUFFER, uv),
+    idx: mkBuf(gl.ELEMENT_ARRAY_BUFFER, idx),
+    wireIdx: mkBuf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(wireArr)),
+    count: idx.length,
+    wireCount: wireArr.length,
+  };
+}
+
+/**
+ * Normal-weighted multi-view UV baking onto an exact 1024×1024 POWER-OF-TWO canvas
+ * (guarantees 100% WebGL 1.0 compatibility across all mobile GPUs!).
+ */
+function bakeMultiViewFaceTexture(primary, allFrames) {
+  const cw = 1024;
+  const ch = 1024;
+
+  const out = document.createElement('canvas');
+  out.width = cw;
+  out.height = ch;
+  const ctx = out.getContext('2d');
+  ctx.drawImage(primary.image, 0, 0, cw, ch);
+
+  const pLm = primary.analysis.landmarks;
+  if (!pLm || pLm.length < 468) return out;
+
+  const bestLeft = allFrames
+    .filter((f) => f !== primary && f.analysis?.landmarks?.length >= 468 && (f.analysis.yaw || 0) <= -14)
+    .sort((a, b) => Math.abs((a.analysis.yaw || 0) + 28) - Math.abs((b.analysis.yaw || 0) + 28))[0];
+  const bestRight = allFrames
+    .filter((f) => f !== primary && f.analysis?.landmarks?.length >= 468 && (f.analysis.yaw || 0) >= 14)
+    .sort((a, b) => Math.abs((a.analysis.yaw || 0) - 28) - Math.abs((b.analysis.yaw || 0) - 28))[0];
+
+  const midX = pLm[168].x;
+  const blendSide = (srcFrame, side) => {
+    if (!srcFrame) return;
+    const sLm = srcFrame.analysis.landmarks;
+    const sw = srcFrame.image.naturalWidth || srcFrame.image.width || 864;
+    const sh = srcFrame.image.naturalHeight || srcFrame.image.height || 1152;
+    const triCount = FACE_TRIS.length / 3;
+    ctx.save();
+    for (let t = 0; t < triCount; t++) {
+      const a = FACE_TRIS[t * 3], b = FACE_TRIS[t * 3 + 1], c = FACE_TRIS[t * 3 + 2];
+      const cx = (pLm[a].x + pLm[b].x + pLm[c].x) / 3;
+      const dx = side === 'left' ? (midX - cx) : (cx - midX);
+      if (dx < 0.095) continue;
+      const alpha = Math.min(0.68, (dx - 0.095) * 4.5);
+      ctx.globalAlpha = alpha;
+      drawTexturedTri(
+        ctx, srcFrame.image,
+        sLm[a].x * sw, sLm[a].y * sh,
+        sLm[b].x * sw, sLm[b].y * sh,
+        sLm[c].x * sw, sLm[c].y * sh,
+        pLm[a].x * cw, pLm[a].y * ch,
+        pLm[b].x * cw, pLm[b].y * ch,
+        pLm[c].x * cw, pLm[c].y * ch
+      );
+    }
+    ctx.restore();
+  };
+
+  blendSide(bestLeft, 'left');
+  blendSide(bestRight, 'right');
+
+  // Softly feather the outer FACE_OVAL boundary so the 468-vertex face melts into the 360° skull
+  if (FACE_OVAL?.length >= 12) {
+    let ox = 0, oy = 0;
+    for (const idx of FACE_OVAL) {
+      ox += pLm[idx].x;
+      oy += pLm[idx].y;
+    }
+    ox = (ox / FACE_OVAL.length) * cw;
+    oy = (oy / FACE_OVAL.length) * ch;
+
+    const mask = document.createElement('canvas');
+    mask.width = cw;
+    mask.height = ch;
+    const mctx = mask.getContext('2d');
+    mctx.filter = 'blur(24px)';
+    mctx.fillStyle = '#000';
+    mctx.beginPath();
+    FACE_OVAL.forEach((idx, k) => {
+      // Inset slightly (0.945) so feathered edge fades to 0 strictly before the hard mesh rim
+      const vx = ox + (pLm[idx].x * cw - ox) * 0.945;
+      const vy = oy + (pLm[idx].y * ch - oy) * 0.945;
+      if (k === 0) mctx.moveTo(vx, vy);
+      else mctx.lineTo(vx, vy);
+    });
+    mctx.closePath();
+    mctx.fill();
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(mask, 0, 0);
+    ctx.restore();
+  }
+  return out;
+}
+
+function drawTexturedTri(ctx, img, sx0, sy0, sx1, sy1, sx2, sy2, dx0, dy0, dx1, dy1, dx2, dy2) {
+  const denom = (sx1 - sx0) * (sy2 - sy0) - (sx2 - sx0) * (sy1 - sy0);
+  if (Math.abs(denom) < 1e-4) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(dx0, dy0);
+  ctx.lineTo(dx1, dy1);
+  ctx.lineTo(dx2, dy2);
+  ctx.closePath();
+  ctx.clip();
+
+  const a = ((dx1 - dx0) * (sy2 - sy0) - (dx2 - dx0) * (sy1 - sy0)) / denom;
+  const b = ((dy1 - dy0) * (sy2 - sy0) - (dy2 - dy0) * (sy1 - sy0)) / denom;
+  const c = ((dx2 - dx0) * (sx1 - sx0) - (dx1 - dx0) * (sx2 - sx0)) / denom;
+  const d = ((dy2 - dy0) * (sx1 - sx0) - (dy1 - dy0) * (sx2 - sx0)) / denom;
+  const e = dx0 - a * sx0 - c * sy0;
+  const f = dy0 - b * sx0 - d * sy0;
+
+  ctx.transform(a, b, c, d, e, f);
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+}
+
