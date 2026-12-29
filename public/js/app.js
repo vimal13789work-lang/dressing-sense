@@ -6,6 +6,7 @@ import { analyzeFaceOffline } from './offline-cv.js';
 import { initMediaPipe, isMediaPipeReady, enrichAnalysisWithMediaPipe } from './mediapipe-engine.js';
 import { StudioRenderer } from './renderer.js';
 import { OfflineHead3D } from './head3d.js';
+import { loadCanonicalFaceOBJ } from './cad-head-engine.js';
 import { runRecommendationEngine, aggregateScanProfiles } from './recommendation-engine.js';
 import { AUTO_CATEGORIES, AUTO_OCCASIONS, AUTO_FEATURES, computeAutoPilot } from './auto-studio.js';
 import { initProSuite } from './pro-ui.js';
@@ -170,7 +171,7 @@ function renderCanvas() {
     const processed = (state.hairOn3D && img)
       ? renderer.getProcessedHairCanvas(state.selectedStyleId, img, state.overlayMeta[state.selectedStyleId], state.adjust)
       : null;
-    head3d.showWireframe = state.guides.mesh;
+    head3d.showWireframe = state.guides.mesh || head3d.viewMode === 'wire';
     head3d.render(canvas, state, processed, { showHairOn3D: state.hairOn3D && state.layers.showHair });
     return;
   }
@@ -1968,10 +1969,12 @@ function bindEvents() {
       if (!isMediaPipeReady() && !state.scanFrames.length) {
         btn.disabled = true;
         btn.textContent = 'Building 3D…';
-        showToast('Loading offline 478-landmark 3D engine...');
-        await initMediaPipe();
+        showToast('Loading offline CAD 3D Head Bust engine...');
+        await Promise.all([initMediaPipe(), loadCanonicalFaceOBJ()]);
         btn.disabled = false;
         btn.textContent = prevTxt;
+      } else {
+        await loadCanonicalFaceOBJ();
       }
       if (isMediaPipeReady() && state.analysis.engine !== 'mediapipe-478' && !state.scanFrames.length) {
         state.analysis = enrichAnalysisWithMediaPipe(state.baseImage, state.analysis);
@@ -1989,9 +1992,31 @@ function bindEvents() {
     updateStage3dCard();
     renderCanvas();
     showToast(head3d.hasCanonicalFace
-      ? 'Step 1: Real 478-landmark 3D Head ready — rotate & tap Step 2!'
-      : 'Step 1: Bare 3D Head ready — rotate & tap Step 2 to apply hair!');
+      ? 'CAD 3D Head Bust ready — spin 360° or tap Clay / Wire / Back!'
+      : 'CAD 3D Bust ready — rotate & tap Step 2 to apply hair!');
   });
+  // AutoCAD Render Mode (Photo / Clay / CAD Wire), Projection (Ortho / 22°), & Orbit Views
+  document.querySelectorAll('#cadModeRow [data-cadmode]').forEach((b) => b.addEventListener('click', () => {
+    head3d.setViewMode(b.dataset.cadmode);
+    document.querySelectorAll('#cadModeRow [data-cadmode]').forEach((x) => x.classList.toggle('active', x === b));
+    state.guides.mesh = b.dataset.cadmode === 'wire';
+    renderCanvas();
+    haptic(8);
+  }));
+  $('btnCadProj')?.addEventListener('click', (e) => {
+    const next = head3d.projection === 'ortho' ? 'persp' : 'ortho';
+    head3d.setProjection(next);
+    e.currentTarget.textContent = next === 'ortho' ? 'Ortho' : '22° Lens';
+    e.currentTarget.classList.toggle('active', next === 'ortho');
+    renderCanvas();
+    showToast(next === 'ortho' ? 'Orthographic CAD (zero lens warp)' : 'Telephoto 22° Portrait Lens');
+  });
+  document.querySelectorAll('#cadOrbitRow [data-cadyaw]').forEach((b) => b.addEventListener('click', () => {
+    head3d.setPose(Number(b.dataset.cadyaw), Number(b.dataset.cadpitch));
+    head3d.showAtlas = false;
+    renderCanvas();
+    haptic(8);
+  }));
   $('btnApplyHair3d').addEventListener('click', () => {
     state.hairOn3D = !state.hairOn3D;
     head3d.showAtlas = false;

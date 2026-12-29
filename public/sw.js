@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dressing-sense-offline-v13';
+const CACHE_NAME = 'dressing-sense-offline-v15';
 const PRECACHE = [
   '/',
   '/index.html',
@@ -6,6 +6,7 @@ const PRECACHE = [
   '/manifest.json',
   '/js/app.js',
   '/js/auto-studio.js',
+  '/js/cad-head-engine.js',
   '/js/catalog.js',
   '/js/face-topology.js',
   '/js/face3d-engine.js',
@@ -21,6 +22,7 @@ const PRECACHE = [
   '/js/renderer.js',
   '/js/storage.js',
   '/assets/overlay-meta.json',
+  '/vendor/mediapipe/canonical_face_model.obj',
   '/assets/sample-man.jpg',
   '/assets/sample-woman.jpg',
   '/assets/hair-textured-quiff.png',

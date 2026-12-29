@@ -142,8 +142,21 @@
           <span id="build3dStepText">Analyzing frames offline...</span>
         </div>
         <div class="face3d-props-row" id="face3dPropsRow">
-          <span class="det-chip" id="f3dIdCode">DS-OVL</span>
-          <span class="det-chip" id="f3dSummary">Oval · Jaw 80%</span>
+          <span class="det-chip" id="f3dIdCode">CAD-OVL</span>
+          <span class="det-chip" id="f3dSummary">Oval · W 100% · H 100%</span>
+        </div>
+        <div class="stage3d-actions" id="cadModeRow">
+          <button type="button" class="mini-chip active" data-cadmode="photo">Photo</button>
+          <button type="button" class="mini-chip" data-cadmode="clay">Clay</button>
+          <button type="button" class="mini-chip" data-cadmode="wire">CAD Wire</button>
+          <button type="button" class="mini-chip active" id="btnCadProj">Ortho</button>
+        </div>
+        <div class="stage3d-actions" id="cadOrbitRow">
+          <button type="button" class="mini-chip" data-cadyaw="0" data-cadpitch="3">Front</button>
+          <button type="button" class="mini-chip" data-cadyaw="-90" data-cadpitch="3">Left</button>
+          <button type="button" class="mini-chip" data-cadyaw="90" data-cadpitch="3">Right</button>
+          <button type="button" class="mini-chip" data-cadyaw="180" data-cadpitch="3">Back</button>
+          <button type="button" class="mini-chip" data-cadyaw="32" data-cadpitch="9">3/4</button>
         </div>
         <div class="control-grid" id="stage3dAlignGrid">
           <label class="ctrl-row"><span>Face UV Size</span><strong id="vUvScale">100%</strong><input type="range" id="cUvScale" min="78" max="130" value="100" /></label>

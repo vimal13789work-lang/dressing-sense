@@ -4,7 +4,7 @@
 
 > **Strict Offline Guarantee:** Every HTTP `POST` upload is rejected with `405`, and a strict Content-Security-Policy (`default-src 'self'; connect-src 'self'; img-src 'self' data: blob:`) prevents your photos or video scans from ever leaving your device.
 
-## Highlights (v6.0 Pro Suite — Auto & Manual Controls + MediaPipe 478 3D + 105 Auto Rules)
+## Highlights (v7.0 — AutoCAD Standard Anatomical 3D Head Bust + Pro Suite + 105 Auto Rules)
 
 ### 1. Mobile-First Native UX (Designed for 95% Mobile Use)
 - Sticky edge-to-edge **3:4 portrait stage** with safe-area insets (`viewport-fit=cover`, `100dvh`)
@@ -19,7 +19,7 @@
 - Fixed **5-tab thumb-zone bottom navigation bar** (`Styles`, `Studio`, `Color`, `Scan`, `Saved`)
 - Multi-touch gestures: **1-finger drag**, **2-finger pinch-to-zoom & twist-to-rotate**, **double-tap reset**, **press-and-hold original peek**, and haptic feedback
 - Responsive desktop upgrade (`>= 1024px`) with sticky side-by-side studio layout
-- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v13)
+- **Installable Offline-First PWA** (`manifest.json` + `sw.js` v15)
 - **Light & Dark studio themes**, **Normal & Compact gallery density**, **Focus mode**, **Command Palette (`Ctrl+K`)**, **14 Keyboard Shortcuts (`?`)**, and full **EN / हिंग्लिश** bilingual UI
 
 ### 2. Self-Hosted 100% Offline MediaPipe 478-Landmark & WebGL 3D Engine
@@ -78,17 +78,18 @@ server.js                         # Hardened static offline HTTP server (CSP + 4
 public/
   index.html                      # Mobile-first shell + strict CSP meta
   styles.css                      # Light/Dark responsive mobile-first design system
-  manifest.json & sw.js           # Offline-first PWA support (v12 cache)
-  vendor/mediapipe/               # Self-hosted Apache-2.0 WASM + face_landmarker.task + hair_segmenter.tflite
+  manifest.json & sw.js           # Offline-first PWA support (v15 cache)
+  vendor/mediapipe/               # Self-hosted Apache-2.0 WASM + face_landmarker.task + hair_segmenter.tflite + canonical_face_model.obj
   js/
     app.js                        # Orchestrator, gestures, camera/5-angle scan, Auto Magic, 2-stage 3D flow
     auto-studio.js                # 105 real offline automatic styling, lighting, grooming & UX rules
+    cad-head-engine.js            # AutoCAD standard anatomical bust, morphing, canonical OBJ loader & XZ grid
     catalog.js                    # 11 hairstyles, shades, ombre, beards, eyewear, filters, presets
     mediapipe-engine.js           # Offline 478-landmark FaceLandmarker + 764KB Hair Segmenter
     face-topology.js              # Official 468-vertex / 854-triangle MediaPipe canonical topology
     offline-cv.js                 # Built-in pure-JS pixel fallback & color/lighting analyzer
     face3d-engine.js              # Parametric 3D skull morph vector engine
-    head3d.js                     # Native WebGL 1.0 MP478 canonical face + 360° skull + dual-layer hair shell
+    head3d.js                     # Native WebGL 1.0 AutoCAD viewport (Ortho/22°, Photo/Clay/Wire, XYZ gizmo, dual hair shell)
     recommendation-engine.js      # Multi-factor salon scoring engine & consensus aggregator
     renderer.js                   # Canvas compositor, bokeh, brush mask, compare & exporters
     overlays-svg.js               # Vector beard, eyewear, and hair accessory renderers

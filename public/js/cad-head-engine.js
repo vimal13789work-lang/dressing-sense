@@ -1,0 +1,496 @@
+/**
+ * Dressing Sense — v7.0 AutoCAD-Style Standard Anatomical 3D Head Bust Engine.
+ *
+ * Uses Google's official Apache-2.0 `canonical_face_model.obj` (468 artist-sculpted
+ * neutral human face vertices in real centimeter proportions) seamlessly paired with
+ * a lofted anatomical 3D cranium + ears + chin-shelf + neck + beveled shoulders bust.
+ *
+ * Every user measurement (width, face height, jaw ratio, forehead ratio, nose relief,
+ * chin projection) morphs the STANDARD head bust proportionally — zero fisheye warp,
+ * zero floating mask, zero sphere/egg look!
+ */
+
+const CANONICAL_OBJ_URL = '/vendor/mediapipe/canonical_face_model.obj';
+
+let cachedCanonical = null;
+let loadPromise = null;
+
+/**
+ * Loads & parses the 45 KB official canonical_face_model.obj once locally (100% offline).
+ */
+export async function loadCanonicalFaceOBJ() {
+  if (cachedCanonical) return cachedCanonical;
+  if (loadPromise) return loadPromise;
+
+  loadPromise = (async () => {
+    try {
+      const res = await fetch(CANONICAL_OBJ_URL);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const txt = await res.text();
+      cachedCanonical = parseOBJ(txt);
+      return cachedCanonical;
+    } catch (err) {
+      console.warn('canonical_face_model.obj unavailable:', err);
+      return null;
+    }
+  })();
+  return loadPromise;
+}
+
+export function getCanonicalFaceOBJ() {
+  return cachedCanonical;
+}
+
+function parseOBJ(txt) {
+  const verts = [];
+  const uvs = [];
+  const tris = [];
+  for (const raw of txt.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const parts = line.split(/\s+/);
+    if (parts[0] === 'v') {
+      // Scale real cm (~15.5w x 17.7h x 10.0d) down into clean normalized CAD units (~1.55w x 1.77h)
+      verts.push(Number(parts[1]) * 0.1, Number(parts[2]) * 0.1, Number(parts[3]) * 0.1);
+    } else if (parts[0] === 'vt') {
+      uvs.push(Number(parts[1]), 1.0 - Number(parts[2]));
+    } else if (parts[0] === 'f') {
+      const idxs = parts.slice(1).map((tok) => parseInt(tok.split('/')[0], 10) - 1);
+      for (let i = 1; i + 1 < idxs.length; i++) {
+        tris.push(idxs[0], idxs[i], idxs[i + 1]);
+      }
+    }
+  }
+  return {
+    verts: new Float32Array(verts),
+    uvs: new Float32Array(uvs),
+    tris: new Uint16Array(tris),
+    vertCount: verts.length / 3,
+  };
+}
+
+/**
+ * Computes exact proportional CAD morph multipliers from detected face properties.
+ */
+export function computeCADMorph(analysis) {
+  const a = analysis || {};
+  const shape = a.shape || 'oval';
+  const ratio = clamp(Number(a.ratio) || 1.36, 1.12, 1.62);
+  const jawRatio = clamp(Number(a.jawRatio) || 0.80, 0.64, 0.96);
+  const foreheadRatio = clamp(Number(a.foreheadRatio) || 0.84, 0.70, 0.96);
+
+  // Neutral canonical ratio ~1.36; scale proportionally around 1.0
+  const widthMul = clamp(1.0 - (ratio - 1.36) * 0.30, 0.84, 1.14);
+  const heightMul = clamp(1.0 + (ratio - 1.36) * 0.32, 0.88, 1.16);
+  const depthMul = clamp(1.0 + (shape === 'round' ? 0.04 : shape === 'oblong' ? -0.04 : 0), 0.90, 1.08);
+  const jawScale = clamp(jawRatio / 0.80, 0.84, 1.16);
+  const foreheadScale = clamp(foreheadRatio / 0.84, 0.88, 1.12);
+  const cheekMul = shape === 'diamond' ? 1.07 : shape === 'round' ? 1.05 : shape === 'square' ? 1.02 : 1.0;
+  const chinProj = shape === 'heart' || shape === 'diamond' ? 0.06 : 0.0;
+  const neckScale = clamp((widthMul + jawScale) * 0.5, 0.88, 1.14);
+
+  const shapeCode = shape.slice(0, 3).toUpperCase();
+  const idCode = `CAD-${shapeCode}-${Math.round(ratio * 100)}-${Math.round(jawRatio * 100)}`;
+
+  return {
+    shape,
+    widthMul,
+    heightMul,
+    depthMul,
+    jawScale,
+    foreheadScale,
+    cheekMul,
+    chinProj,
+    neckScale,
+    summaryLabel: `${shape.charAt(0).toUpperCase() + shape.slice(1)} · W ${Math.round(widthMul * 100)}% · H ${Math.round(heightMul * 100)}% · Jaw ${Math.round(jawRatio * 100)}%`,
+    idCode,
+  };
+}
+
+/**
+ * Generates the morphed 468-vertex canonical face geometry mapped either to:
+ *  - real detected photo landmark UVs (when MediaPipe 478 detected landmarks), OR
+ *  - canonical centered face UV projection.
+ */
+export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extraCapLoops = []) {
+  const canon = cachedCanonical;
+  if (!gl || !canon) return null;
+
+  const baseCount = canon.vertCount;
+  const count = baseCount + extraCapLoops.length;
+  const pos = new Float32Array(count * 3);
+  const uv = new Float32Array(count * 2);
+  const norm = new Float32Array(count * 3);
+
+  // Apply gentle anatomical morphing directly to the official artist-sculpted neutral face!
+  const applyMorph = (x0, y0, z0) => {
+    let x = x0 * morph.widthMul;
+    let y = y0 * morph.heightMul;
+    let z = z0 * morph.depthMul;
+
+    // Jaw width taper/broadening below mid-face (y0 < -0.15)
+    if (y0 < -0.15) {
+      const jt = Math.min(1, (-0.15 - y0) / 0.78);
+      x *= 1.0 + (morph.jawScale - 1.0) * jt * jt;
+      if (y0 < -0.60) z += morph.chinProj * (( -0.60 - y0 ) / 0.34);
+    }
+    // Forehead width shaping above eyes (y0 > 0.30)
+    if (y0 > 0.30) {
+      const ft = Math.min(1, (y0 - 0.30) / 0.55);
+      x *= 1.0 + (morph.foreheadScale - 1.0) * ft;
+    }
+    // Cheekbone flare
+    const cb = Math.exp(-Math.pow((y0 + 0.04) / 0.28, 2));
+    x *= 1.0 + (morph.cheekMul - 1.0) * cb * 0.65;
+
+    // Exact CAD lock onto buildStandardHeadBust front (measured from canonical_face_model.obj):
+    //   Cheek 234/454: X = ±0.766 (meets ear/cheek wall at ±0.79), Z = -0.060 (meets bust zc -0.10)
+    //   Chin 152:      Y = -0.583 (sits flush on under-chin shelf), Z = +0.543 (clears recessed bust +0.38)
+    //   Forehead 10:   Y = +0.794, Z = +0.563 (tucks smoothly beneath Stage 2 hair shell +0.625)
+    return [x * 1.00, y * 0.78 + 0.15, z * 0.90 + 0.16];
+  };
+
+  const hasLive = liveLandmarks && liveLandmarks.length >= 468;
+  for (let i = 0; i < baseCount; i++) {
+    const cx = canon.verts[i * 3];
+    const cy = canon.verts[i * 3 + 1];
+    const cz = canon.verts[i * 3 + 2];
+    const [x, y, z] = applyMorph(cx, cy, cz);
+    pos[i * 3] = x;
+    pos[i * 3 + 1] = y;
+    pos[i * 3 + 2] = z;
+
+    if (hasLive) {
+      uv[i * 2] = clamp(liveLandmarks[i].x, 0, 1);
+      uv[i * 2 + 1] = clamp(liveLandmarks[i].y, 0, 1);
+    } else {
+      uv[i * 2] = canon.uvs[i * 2];
+      uv[i * 2 + 1] = canon.uvs[i * 2 + 1];
+    }
+  }
+
+  // Close eye-opening & inner-lip loops with centroid fan triangles so zero holes show!
+  const capTris = [];
+  if (hasLive && extraCapLoops.length) {
+    extraCapLoops.forEach((loop, k) => {
+      let sx = 0, sy = 0, sz = 0, su = 0, sv = 0;
+      for (const li of loop) {
+        sx += pos[li * 3]; sy += pos[li * 3 + 1]; sz += pos[li * 3 + 2];
+        su += uv[li * 2]; sv += uv[li * 2 + 1];
+      }
+      const ci = baseCount + k;
+      pos[ci * 3] = sx / loop.length;
+      pos[ci * 3 + 1] = sy / loop.length;
+      pos[ci * 3 + 2] = sz / loop.length;
+      uv[ci * 2] = su / loop.length;
+      uv[ci * 2 + 1] = sv / loop.length;
+      for (let j = 0; j < loop.length; j++) {
+        capTris.push(ci, loop[j], loop[(j + 1) % loop.length]);
+      }
+    });
+  }
+
+  const idx = new Uint16Array(canon.tris.length + capTris.length);
+  idx.set(canon.tris, 0);
+  idx.set(capTris, canon.tris.length);
+
+  // Smooth outward vertex normals (flip any inward triangle cleanly)
+  const wireArr = [];
+  for (let t = 0; t < idx.length; t += 3) {
+    let a = idx[t], b = idx[t + 1], c = idx[t + 2];
+    const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2];
+    const ux = pos[b * 3] - ax, uy = pos[b * 3 + 1] - ay, uz = pos[b * 3 + 2] - az;
+    const vx = pos[c * 3] - ax, vy = pos[c * 3 + 1] - ay, vz = pos[c * 3 + 2] - az;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    if (nz < 0) {
+      idx[t + 1] = c; idx[t + 2] = b;
+      nx = -nx; ny = -ny; nz = -nz;
+      const tmp = b; b = c; c = tmp;
+    }
+    norm[a * 3] += nx; norm[a * 3 + 1] += ny; norm[a * 3 + 2] += nz;
+    norm[b * 3] += nx; norm[b * 3 + 1] += ny; norm[b * 3 + 2] += nz;
+    norm[c * 3] += nx; norm[c * 3 + 1] += ny; norm[c * 3 + 2] += nz;
+
+    if (t < canon.tris.length && (t / 3) % 2 === 0) {
+      wireArr.push(a, b, b, c, c, a);
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    const l = Math.hypot(norm[i * 3], norm[i * 3 + 1], norm[i * 3 + 2]) || 1;
+    norm[i * 3] /= l; norm[i * 3 + 1] /= l; norm[i * 3 + 2] /= l;
+  }
+
+  return makeMeshBuffers(gl, pos, norm, uv, idx, new Uint16Array(wireArr));
+}
+
+/**
+ * Builds a REAL LOFTED ANATOMICAL 3D HEAD BUST (shoulders base → neck → under-chin shelf →
+ * jaw/occiput → full parietal cranium → rounded crown) + sculpted left/right ears!
+ *
+ * Looks unmistakably like a standard AutoCAD / Blender / ZBrush 3D head mannequin from 360°!
+ */
+export function buildStandardHeadBust(gl, morph, segLon = 48) {
+  const wm = morph?.widthMul || 1.0;
+  const hm = morph?.heightMul || 1.0;
+  const dm = morph?.depthMul || 1.0;
+  const jm = morph?.jawScale || 1.0;
+  const fm = morph?.foreheadScale || 1.0;
+  const nm = morph?.neckScale || 1.0;
+
+  // Anatomical cross-section rings: [y, rx, rzFront, rzBack, zCenter, uvV, zone]
+  // zone: 0 = shoulders/collar, 1 = neck, 2 = head skin/jaw, 3 = crown/hair
+  const rings = [
+    [-1.56, 0.01, 0.01, 0.01, -0.22, 1.00, 0], // closed flat bust bottom center
+    [-1.56, 1.24 * nm, 0.56, 0.58, -0.24, 0.99, 0], // flat-cut beveled shoulder base
+    [-1.46, 1.26 * nm, 0.58, 0.62, -0.24, 0.96, 0], // upper bust rim
+    [-1.28, 0.94 * nm, 0.50, 0.55, -0.22, 0.91, 0], // trapezius slope
+    [-1.12, 0.50 * nm, 0.42, 0.44, -0.20, 0.86, 1], // neck base
+    [-0.90, 0.42 * nm, 0.39, 0.40, -0.22, 0.81, 1], // mid neck
+    [-0.68, 0.42 * nm, 0.40, 0.42, -0.20, 0.77, 1], // upper neck / throat
+    [-0.62, 0.54 * jm, 0.48 * dm, 0.52 * dm, -0.06, 0.73, 2], // under-chin shelf!
+    [-0.44, 0.66 * wm * jm, 0.64 * dm, 0.62 * dm, -0.06, 0.67, 2], // jawline / mandibular angle
+    [-0.18, 0.74 * wm, 0.76 * dm, 0.74 * dm, -0.08, 0.59, 2], // cheeks / mouth level
+    [ 0.12, 0.79 * wm, 0.77 * dm, 0.84 * dm, -0.10, 0.49, 2], // eyes / upper cheek
+    [ 0.42, 0.80 * wm * fm, 0.74 * dm, 0.90 * dm, -0.12, 0.38, 2], // brow / lower forehead
+    [ 0.74, 0.77 * wm * fm, 0.68 * dm, 0.90 * dm, -0.14, 0.28, 3], // upper forehead / hairline
+    [ 1.02, 0.68 * wm, 0.58 * dm, 0.80 * dm, -0.15, 0.17, 3], // upper cranium
+    [ 1.24, 0.48 * wm, 0.40 * dm, 0.58 * dm, -0.16, 0.08, 3], // parietal dome
+    [ 1.36, 0.22 * wm, 0.18 * dm, 0.26 * dm, -0.16, 0.03, 3], // near crown apex
+    [ 1.40, 0.01, 0.01, 0.01, -0.16, 0.00, 3], // closed crown apex
+  ];
+
+  const pos = [];
+  const uv = [];
+  const norm = [];
+  const idx = [];
+  const wireArr = [];
+
+  for (let r = 0; r < rings.length; r++) {
+    const [rawY, rx, rzF, rzB, zc, v, zone] = rings[r];
+    const y = rawY * (zone >= 2 ? (0.94 + (hm - 1.0) * 0.65) : 1.0);
+    for (let s = 0; s <= segLon; s++) {
+      const u = s / segLon;
+      // theta = 0 is straight front (+Z), +-PI is straight back (-Z)
+      const theta = (u - 0.5) * Math.PI * 2;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+      const rz = cosT >= 0 ? rzF : rzB;
+
+      let x = sinT * rx;
+      let z = zc + cosT * rz;
+
+      // Smoothly recess the front face pocket when real canonical 468-vertex face sits on top
+      // (eliminates any bust nose/cheek poke-through while keeping clean chin shelf & ears!)
+      if (zone === 2 && cosT > 0.30) {
+        if (Math.abs(rawY + 0.44) < 0.15) {
+          x *= 1.0 + Math.pow(Math.abs(sinT), 2) * 0.03;
+        }
+        const recess = Math.pow((cosT - 0.30) / 0.70, 1.4) * 0.12;
+        z -= recess;
+      }
+
+      // Slight occiput rounding on the back of skull
+      if (zone >= 2 && cosT < -0.25 && rawY > -0.25 && rawY < 0.90) {
+        z -= Math.pow(-cosT - 0.25, 1.4) * 0.06;
+      }
+
+      // Subtle flat neck muscles (sternocleidomastoid hint)
+      if (zone === 1 && Math.abs(sinT) > 0.35 && cosT > -0.1) {
+        x *= 1.0 + Math.sin(Math.abs(sinT) * Math.PI) * 0.04;
+      }
+
+      pos.push(x, y, z);
+      norm.push(0, 0, 0);
+      uv.push(u, v);
+    }
+  }
+
+  const stride = segLon + 1;
+  for (let r = 0; r < rings.length - 1; r++) {
+    for (let s = 0; s < segLon; s++) {
+      const a = r * stride + s;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      idx.push(a, b, c, b, d, c);
+      if (r % 1 === 0 && s % 2 === 0) wireArr.push(a, b, a, c);
+    }
+  }
+
+  // Append sculpted Left & Right Anatomical Ears!
+  const earSideOffsets = [-1, 1];
+  for (const side of earSideOffsets) {
+    appendSculptedEar(pos, norm, uv, idx, wireArr, side, 0.77 * wm, 0.06 * hm, -0.18 * dm);
+  }
+
+  // Compute smooth outward normals for entire bust + ears
+  const posArr = new Float32Array(pos);
+  const normArr = new Float32Array(norm);
+  const idxArr = new Uint16Array(idx);
+  for (let t = 0; t < idxArr.length; t += 3) {
+    const a = idxArr[t], b = idxArr[t + 1], c = idxArr[t + 2];
+    const ax = posArr[a * 3], ay = posArr[a * 3 + 1], az = posArr[a * 3 + 2];
+    const ux = posArr[b * 3] - ax, uy = posArr[b * 3 + 1] - ay, uz = posArr[b * 3 + 2] - az;
+    const vx = posArr[c * 3] - ax, vy = posArr[c * 3 + 1] - ay, vz = posArr[c * 3 + 2] - az;
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    normArr[a * 3] += nx; normArr[a * 3 + 1] += ny; normArr[a * 3 + 2] += nz;
+    normArr[b * 3] += nx; normArr[b * 3 + 1] += ny; normArr[b * 3 + 2] += nz;
+    normArr[c * 3] += nx; normArr[c * 3 + 1] += ny; normArr[c * 3 + 2] += nz;
+  }
+  for (let i = 0; i < normArr.length; i += 3) {
+    const l = Math.hypot(normArr[i], normArr[i + 1], normArr[i + 2]) || 1;
+    normArr[i] /= l; normArr[i + 1] /= l; normArr[i + 2] /= l;
+  }
+
+  return makeMeshBuffers(gl, posArr, normArr, new Float32Array(uv), idxArr, new Uint16Array(wireArr));
+}
+
+function appendSculptedEar(pos, norm, uv, idx, wireArr, side, ex, ey, ez) {
+  const baseVert = pos.length / 3;
+  const latN = 10, lonN = 14;
+  for (let lat = 0; lat <= latN; lat++) {
+    const phi = (lat / latN) * Math.PI - Math.PI * 0.5;
+    for (let lon = 0; lon <= lonN; lon++) {
+      const th = (lon / lonN) * Math.PI * 2;
+      // Flattened C-shaped ear shell tilted slightly backward
+      const erx = 0.085;
+      const ery = 0.25;
+      const erz = 0.145;
+      const flare = Math.cos(th) < 0 ? 1.25 : 0.65;
+      const x = ex + side * (Math.cos(phi) * Math.max(0, side * Math.sin(th) + 0.3) * erx * flare);
+      const y = ey + Math.sin(phi) * ery;
+      const z = ez + Math.cos(phi) * Math.cos(th) * erz - (y - ey) * 0.16;
+      pos.push(x, y, z);
+      norm.push(0, 0, 0);
+      uv.push(side < 0 ? 0.24 : 0.76, 0.52 - (y - ey) * 0.18);
+    }
+  }
+  const stride = lonN + 1;
+  for (let lat = 0; lat < latN; lat++) {
+    for (let lon = 0; lon < lonN; lon++) {
+      const a = baseVert + lat * stride + lon;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      idx.push(a, c, b, b, c, d);
+      if (lat % 2 === 0 && lon % 2 === 0) wireArr.push(a, b, a, c);
+    }
+  }
+}
+
+/**
+ * Builds the Stage 2 3D Hair Shell mesh closely tailored to the standard lofted cranium
+ * (covers hairline, temples, crown, parietal sides, and occipital back down to nape!).
+ */
+export function buildStandardHairShell(gl, morph, radiusMul = 1.035, segLon = 48) {
+  const wm = morph?.widthMul || 1.0;
+  const hm = morph?.heightMul || 1.0;
+  const dm = morph?.depthMul || 1.0;
+  const fm = morph?.foreheadScale || 1.0;
+
+  // Tailored directly to the cranium rings of buildStandardHeadBust (zero floating ball!)
+  const rings = [
+    [-0.50, 0.65 * wm, 0.68 * dm, 0.62 * dm, -0.06, 0.72], // nape/lower sideburn rim
+    [-0.20, 0.75 * wm, 0.78 * dm, 0.76 * dm, -0.08, 0.60], // mid sideburn / back hair
+    [ 0.12, 0.80 * wm, 0.80 * dm, 0.85 * dm, -0.10, 0.50], // temple / ear arch
+    [ 0.44, 0.81 * wm * fm, 0.77 * dm, 0.91 * dm, -0.12, 0.39], // brow/hairline band
+    [ 0.75, 0.78 * wm * fm, 0.71 * dm, 0.92 * dm, -0.14, 0.28], // upper hairline
+    [ 1.04, 0.69 * wm, 0.60 * dm, 0.82 * dm, -0.15, 0.17], // crown dome
+    [ 1.27, 0.49 * wm, 0.42 * dm, 0.60 * dm, -0.16, 0.08], // top dome
+    [ 1.40, 0.22 * wm, 0.18 * dm, 0.26 * dm, -0.16, 0.02], // apex ring
+    [ 1.44, 0.01, 0.01, 0.01, -0.16, 0.00], // apex
+  ];
+
+  const pos = [];
+  const uv = [];
+  const norm = [];
+  const idx = [];
+  const wireArr = [];
+  for (let r = 0; r < rings.length; r++) {
+    const [rawY, rx, rzF, rzB, zc, v] = rings[r];
+    const y = rawY * (0.94 + (hm - 1.0) * 0.65);
+    for (let s = 0; s <= segLon; s++) {
+      const u = s / segLon;
+      const theta = (u - 0.5) * Math.PI * 2;
+      const sinT = Math.sin(theta), cosT = Math.cos(theta);
+      const rz = cosT >= 0 ? rzF : rzB;
+      // Add subtle forward lift at front hairline (cosT > 0) so bangs clear forehead cleanly
+      const frontLift = cosT > 0.2 ? (cosT - 0.2) * 0.045 : 0.0;
+      const x = sinT * rx * radiusMul;
+      const z = zc + cosT * rz * radiusMul + frontLift;
+      pos.push(x, y * radiusMul, z);
+      const l = Math.hypot(x, y - 0.2, z - zc) || 1;
+      norm.push(x / l, (y - 0.2) / l, (z - zc) / l);
+      uv.push(u, v);
+    }
+  }
+  const stride = segLon + 1;
+  for (let r = 0; r < rings.length - 1; r++) {
+    for (let s = 0; s < segLon; s++) {
+      const a = r * stride + s, b = a + 1, c = a + stride, d = c + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  return makeMeshBuffers(gl, new Float32Array(pos), new Float32Array(norm), new Float32Array(uv), new Uint16Array(idx), new Uint16Array(wireArr));
+}
+
+/**
+ * Builds an AutoCAD-style XZ Studio Floor Reference Grid right beneath the flat bust base!
+ */
+export function buildCADFloorGrid(gl, y = -1.58, halfSize = 2.4, divs = 12) {
+  const pts = [];
+  const axisX = [];
+  const axisZ = [];
+  const step = (halfSize * 2) / divs;
+  for (let i = 0; i <= divs; i++) {
+    const p = -halfSize + i * step;
+    if (Math.abs(p) < 1e-4) {
+      axisX.push(-halfSize, y, 0, halfSize, y, 0);
+      axisZ.push(0, y, -halfSize, 0, y, halfSize);
+    } else {
+      pts.push(-halfSize, y, p, halfSize, y, p);
+      pts.push(p, y, -halfSize, p, y, halfSize);
+    }
+  }
+  const mk = (arr) => {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    return { buf, count: arr.length / 3 };
+  };
+  return {
+    grid: mk(pts),
+    axisX: mk(axisX),
+    axisZ: mk(axisZ),
+  };
+}
+
+function makeMeshBuffers(gl, pos, norm, uv, idx, wireIdx) {
+  const mkBuf = (type, arr) => {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(type, buf);
+    gl.bufferData(type, arr, gl.STATIC_DRAW);
+    return buf;
+  };
+  return {
+    pos: mkBuf(gl.ARRAY_BUFFER, pos),
+    norm: mkBuf(gl.ARRAY_BUFFER, norm),
+    uv: mkBuf(gl.ARRAY_BUFFER, uv),
+    idx: mkBuf(gl.ELEMENT_ARRAY_BUFFER, idx),
+    wireIdx: mkBuf(gl.ELEMENT_ARRAY_BUFFER, wireIdx),
+    count: idx.length,
+    wireCount: wireIdx.length,
+    rawPos: pos,
+    rawNorm: norm,
+    rawUV: uv,
+    rawIdx: idx,
+  };
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
