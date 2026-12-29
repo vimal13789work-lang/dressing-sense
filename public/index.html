@@ -612,79 +612,103 @@
     </div>
   </div>
 
-  <!-- 3D 5-Angle Guided Capture Studio Modal -->
-  <div class="modal-backdrop" id="scanModal" hidden>
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
-      <div class="modal-head">
-        <div>
-          <h3 id="scanTitle" data-i18n="scanTitle">3D 5-Angle Capture</h3>
-          <p class="modal-sub" id="scanSub">5 separate 3–4s clips at your own pace · Voice guided</p>
+  <!-- 3D 360° Multi-Angle Capture Studio Modal (v8.0 — Huge Video Viewport) -->
+  <div class="modal-backdrop scan-modal-backdrop" id="scanModal" hidden>
+    <div class="modal-dialog scan-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
+      <div class="scan-topbar">
+        <div class="scan-topbar-left">
+          <h3 id="scanTitle" data-i18n="scanTitle">360° 3D Scan</h3>
+          <div class="scan-mode-pills" role="group" aria-label="Capture mode">
+            <button type="button" class="scan-mode-pill active" id="btnScanMode8" aria-pressed="true">8 Full</button>
+            <button type="button" class="scan-mode-pill" id="btnScanMode5" aria-pressed="false">5 Quick</button>
+          </div>
         </div>
         <div class="scan-head-actions">
-          <button type="button" class="voice-pill on" id="btnScanVoice" aria-pressed="true">Voice ON</button>
+          <button type="button" class="voice-pill on" id="btnScanVoice" aria-pressed="true" title="Voice Coach">🔊</button>
           <button type="button" class="modal-close" data-close="scanModal" aria-label="Close">&times;</button>
         </div>
       </div>
 
-      <div class="scan-tabs" role="tablist">
-        <button type="button" class="scan-tab active" data-scantab="clips" role="tab" aria-selected="true">5 Clips (Easy)</button>
-        <button type="button" class="scan-tab" data-scantab="auto" role="tab" aria-selected="false">Auto Video</button>
-        <button type="button" class="scan-tab" data-scantab="gallery" role="tab" aria-selected="false">Gallery</button>
-      </div>
-
+      <!-- GIANT Live Video Area (~65% of mobile screen!) -->
       <div class="camera-stage scan-stage">
         <video id="scanVideo" autoplay playsinline muted></video>
         <div class="cam-flash" id="scanFlash" hidden></div>
         <div class="oval-guide" id="scanGuide"></div>
+
+        <!-- Floating Top HUD -->
         <div class="scan-dir-banner" id="scanDirBanner">
           <span class="scan-dir-arrow" id="scanDirArrow">●</span>
-          <span id="scanDirText">1/5 Front · Ready</span>
+          <span id="scanDirText">1/8 Front</span>
         </div>
+        <div class="scan-hud-right">
+          <button type="button" class="scan-hud-btn" id="btnFlipScanCam" title="Switch Front / Rear Camera" aria-label="Switch Camera">⇄</button>
+        </div>
+
         <div class="scan-countdown-wrap" id="scanCountdown" hidden>
           <div class="scan-countdown-num" id="scanCountdownNum">3</div>
           <div class="scan-countdown-sub" id="scanCountdownSub">Get ready…</div>
         </div>
-        <div class="scan-cue" id="scanCue">Pick an angle below &amp; record 3s clip</div>
+
+        <!-- Floating Bottom Cue on Video -->
+        <div class="scan-cue" id="scanCue">Look straight at camera</div>
         <div class="scan-progress" id="scanProgress" hidden><div id="scanProgressBar"></div></div>
         <div class="camera-error" id="scanError" role="alert" hidden></div>
       </div>
 
-      <!-- Pane 1: 5 Separate Short Clips / Photos (Recommended & Calmest) -->
-      <div class="scan-pane" id="scanPaneClips">
-        <p class="scan-brief" id="scanClipsBrief">Auto-Save ON: just look at each angle and the app saves it automatically — or tap Record/Upload anytime!</p>
-        <div class="scan-slots-grid" id="scanSlotsGrid"></div>
-        <div class="scan-active-info" id="scanActiveInfo"></div>
-        <div class="scan-controls-row">
-          <div class="scan-dur-group" role="group" aria-label="Clip duration">
-            <button type="button" class="mini-chip active" id="btnClipDur3">3s</button>
-            <button type="button" class="mini-chip" id="btnClipDur4">4s</button>
+      <!-- Slim Horizontal Angle Filmstrip (tap any angle to jump/retake) -->
+      <div class="scan-slots-strip" id="scanSlotsGrid" role="list" aria-label="Capture angles"></div>
+
+      <!-- Compact Primary Action Dock -->
+      <div class="scan-dock">
+        <div class="scan-dock-row">
+          <button type="button" class="scan-btn-shutter" id="btnSnapAngle" title="Capture active angle (3s countdown for Back/Top)">
+            <span id="scanShutterIcon">◎</span>
+            <span id="scanShutterLabel">Snap</span>
+          </button>
+          <button type="button" class="btn-build-3d" id="btnBuild5Clip3D" disabled>Build 3D (0/8)</button>
+          <button type="button" class="scan-btn-more" id="btnToggleScanMore" aria-expanded="false" aria-controls="scanMoreDrawer">More ▾</button>
+        </div>
+        <button type="button" class="mini-chip mini-chip-danger scan-stop-inline" id="btnStopScan" hidden>■ Stop Active Capture</button>
+
+        <!-- Collapsible Drawer holding ALL secondary tools cleanly out of the way -->
+        <div class="scan-more-drawer" id="scanMoreDrawer" hidden>
+          <div class="scan-active-info" id="scanActiveInfo"></div>
+          <div class="scan-tabs" role="tablist">
+            <button type="button" class="scan-tab active" data-scantab="clips" role="tab" aria-selected="true">Angles</button>
+            <button type="button" class="scan-tab" data-scantab="auto" role="tab" aria-selected="false">Auto Video</button>
+            <button type="button" class="scan-tab" data-scantab="gallery" role="tab" aria-selected="false">Gallery</button>
           </div>
-          <button type="button" class="mini-chip mini-chip-accent" id="btnRecordAngle">Record Front (3s)</button>
-          <button type="button" class="mini-chip" id="btnSnapAngle">Snap</button>
-          <button type="button" class="mini-chip" id="btnUploadAngle">Upload</button>
-          <button type="button" class="mini-chip mini-chip-auto active" id="btnPoseAuto" aria-pressed="true" title="Auto-save photo as soon as face matches target angle">Auto-Save ON</button>
-          <button type="button" class="mini-chip mini-chip-danger" id="btnStopScan" hidden>Stop</button>
-        </div>
-        <button type="button" class="btn-build-3d" id="btnBuild5Clip3D" disabled>Build 3D Head Model (0/5)</button>
-      </div>
 
-      <!-- Pane 2: Single Continuous Auto-Sequence (Slow 2s or 3s per angle) -->
-      <div class="scan-pane" id="scanPaneAuto" hidden>
-        <p class="scan-brief" id="scanAutoBrief">Full plan spoken first, 3-2-1 prep countdown, then hold each angle calmly:</p>
-        <div class="scan-roadmap" id="scanAutoRoadmap"></div>
-        <div class="scan-controls-row">
-          <button type="button" class="mini-chip mini-chip-accent" id="btnStartScan">10s Calm (2s/angle)</button>
-          <button type="button" class="mini-chip" id="btnScan15s">15s Slow (3s/angle)</button>
-          <button type="button" class="mini-chip mini-chip-danger" id="btnStopAuto" hidden>Stop</button>
-        </div>
-      </div>
+          <div class="scan-pane" id="scanPaneClips">
+            <div class="scan-controls-row">
+              <button type="button" class="mini-chip mini-chip-auto active" id="btnPoseAuto" aria-pressed="true" title="Auto-save photo when face matches target angle">Auto-Save ON</button>
+              <div class="scan-dur-group" role="group" aria-label="Clip duration">
+                <button type="button" class="mini-chip active" id="btnClipDur3">3s</button>
+                <button type="button" class="mini-chip" id="btnClipDur4">4s</button>
+              </div>
+              <button type="button" class="mini-chip mini-chip-accent" id="btnRecordAngle">Record Clip (3s)</button>
+              <button type="button" class="mini-chip" id="btnUploadAngle">Upload Angle</button>
+              <button type="button" class="mini-chip" id="btnTimerAngle">3s Timer</button>
+              <button type="button" class="mini-chip" id="btnClearScanSlots">Reset</button>
+            </div>
+          </div>
 
-      <!-- Pane 3: Upload from Gallery -->
-      <div class="scan-pane" id="scanPaneGallery" hidden>
-        <p class="scan-brief">Upload one full video (blur-filtered offline to sharpest 14 frames) or pick 2–15 separate photos from your gallery.</p>
-        <div class="scan-controls-row">
-          <button type="button" class="mini-chip mini-chip-accent" id="btnUploadVideo">Upload Full Video</button>
-          <button type="button" class="mini-chip" id="btnUploadMultiPhotos">Multi Photos (2–15)</button>
+          <div class="scan-pane" id="scanPaneAuto" hidden>
+            <div class="scan-roadmap" id="scanAutoRoadmap"></div>
+            <div class="scan-controls-row">
+              <button type="button" class="mini-chip mini-chip-accent" id="btnStartScan">10s Calm (2s/step)</button>
+              <button type="button" class="mini-chip" id="btnScan15s">15s Slow (3s/step)</button>
+              <button type="button" class="mini-chip mini-chip-danger" id="btnStopAuto" hidden>Stop</button>
+            </div>
+          </div>
+
+          <div class="scan-pane" id="scanPaneGallery" hidden>
+            <p class="scan-brief">Pick 1 full turnaround video (sharpest 14 frames) or upload 2–15 separate photos from all sides.</p>
+            <div class="scan-controls-row">
+              <button type="button" class="mini-chip mini-chip-accent" id="btnUploadVideo">Upload Full Video</button>
+              <button type="button" class="mini-chip" id="btnUploadMultiPhotos">Multi Photos (2–15)</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

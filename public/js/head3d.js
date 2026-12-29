@@ -281,16 +281,30 @@ export class OfflineHead3D {
     const analysis = consensusAnalysis || valid[0].analysis;
     this.consensus = analysis;
     this.faceProps = extractFace3DProps(analysis, valid.length);
-    this.cadMorph = computeCADMorph(analysis);
+    this.cadMorph = computeCADMorph(analysis, valid);
 
-    const primary = [...valid].sort((a, b) => Math.abs(a.analysis.yaw || 0) - Math.abs(b.analysis.yaw || 0))[0];
+    // Identify explicit 360° angle slots (or infer from pose yaw/pitch when uploaded via Gallery)
+    const faceCandidates = valid.filter((f) => f.angleId !== 'back' && f.angleId !== 'top');
+    const primary = [...(faceCandidates.length ? faceCandidates : valid)]
+      .sort((a, b) => Math.abs(a.analysis.yaw || 0) - Math.abs(b.analysis.yaw || 0))[0];
+    const left90Frame = valid.find((f) => f.angleId === 'left90')
+      || valid.find((f) => f.angleId !== 'back' && (f.analysis.yaw || 0) <= -58);
+    const right90Frame = valid.find((f) => f.angleId === 'right90')
+      || valid.find((f) => f.angleId !== 'back' && (f.analysis.yaw || 0) >= 58);
+    const backFrame = valid.find((f) => f.angleId === 'back')
+      || valid.find((f) => Math.abs(f.analysis.yaw || 0) >= 135);
+    const topFrame = valid.find((f) => f.angleId === 'top')
+      || valid.find((f) => (f.analysis.pitch || 0) >= 55);
+
     const edgeColors = sampleFaceEdgeColors(primary.image, primary.analysis);
     const skinHex = edgeColors.midHex || analysis.skinHex || '#be8d6c';
-    const sideSkinHex = edgeColors.edgeHex || shadeHex(skinHex, -18);
-    const hairHex = analysis.naturalHairHex || '#1e1916';
+    // Match side-jaw bust tone closer to cheek midtone so MP478 blends seamlessly into the bust!
+    const sideSkinHex = edgeColors.edgeHex || shadeHex(skinHex, -8);
+    const hairHex = (backFrame && sampleAverageHex(backFrame.image, 0.25, 0.65))
+      || (topFrame && sampleAverageHex(topFrame.image, 0.25, 0.75))
+      || analysis.naturalHairHex || '#1e1916';
 
     // 1. Build clean 1024×512 equirectangular texture for the standard anatomical bust
-    //    (crown hair -> forehead/face skin -> neck -> matte charcoal shoulder collar!)
     const aw = 1024, ah = 512;
     const atlas = document.createElement('canvas');
     atlas.width = aw; atlas.height = ah;
@@ -299,11 +313,11 @@ export class OfflineHead3D {
     const baseG = ctx.createLinearGradient(0, 0, 0, ah);
     baseG.addColorStop(0.00, shadeHex(hairHex, 2));
     baseG.addColorStop(0.24, shadeHex(hairHex, 4));
-    baseG.addColorStop(0.32, shadeHex(sideSkinHex, -12));
+    baseG.addColorStop(0.32, shadeHex(sideSkinHex, -6));
     baseG.addColorStop(0.56, sideSkinHex);
-    baseG.addColorStop(0.75, shadeHex(sideSkinHex, -16));
-    baseG.addColorStop(0.84, shadeHex(sideSkinHex, -28));
-    // Matte studio mannequin pedestal collar on shoulders (looks crisp like a real 3D bust!)
+    baseG.addColorStop(0.75, shadeHex(sideSkinHex, -12));
+    baseG.addColorStop(0.84, shadeHex(sideSkinHex, -22));
+    // Matte studio mannequin pedestal collar on shoulders
     baseG.addColorStop(0.89, '#312c29');
     baseG.addColorStop(1.00, '#221e1c');
     ctx.fillStyle = baseG;
@@ -325,7 +339,7 @@ export class OfflineHead3D {
     ctx.fill();
     ctx.restore();
 
-    // Subtle procedural rear hair streaks so back view has natural texture
+    // Subtle procedural rear hair streaks fallback (blends smoothly beneath real Back/Top photos!)
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.06)';
     ctx.lineWidth = 1.6;
@@ -339,7 +353,24 @@ export class OfflineHead3D {
     }
     ctx.restore();
 
-    // Subtle skin blend on front face area of bust (supports seamless fallback beneath canonical face)
+    // --- v8.0 REAL 360° PHOTO-TO-BUST STITCHING ---
+    // Stamp real feathered side profiles (±90°), seamless wrapped Back (180°), and Top Crown!
+    if (left90Frame?.image) {
+      drawFeatheredAtlasPatch(ctx, left90Frame.image, aw * 0.25, ah * 0.44, aw * 0.32, ah * 0.66, 0.90);
+    }
+    if (right90Frame?.image) {
+      drawFeatheredAtlasPatch(ctx, right90Frame.image, aw * 0.75, ah * 0.44, aw * 0.32, ah * 0.66, 0.90);
+    }
+    if (backFrame?.image) {
+      // Stamp seamlessly across BOTH u=0.0 and u=1.0 edges so 180° back view has zero seam!
+      drawFeatheredAtlasPatch(ctx, backFrame.image, 0, ah * 0.40, aw * 0.42, ah * 0.74, 0.94);
+      drawFeatheredAtlasPatch(ctx, backFrame.image, aw, ah * 0.40, aw * 0.42, ah * 0.74, 0.94);
+    }
+    if (topFrame?.image) {
+      // Stamp real top crown hair / parting across the upper crown UV band (v = 0.0..0.30)
+      drawFeatheredCrownPatch(ctx, topFrame.image, aw, ah * 0.31, 0.92);
+    }
+
     let minYaw = 0, maxYaw = 0, hasLeft = false, hasRight = false, hasCenter = false, hasUp = false, hasDown = false;
     const uvScaleMul = (this.uvScale || 100) / 100;
     const uvShiftX = (this.uvOffsetX / 100) * aw * 0.14;
@@ -348,10 +379,10 @@ export class OfflineHead3D {
     const willUseCanonical = Boolean(
       this.glReady && this.gl && this.headTex && this.faceTex
       && getCanonicalFaceOBJ()
-      && valid.some((f) => f.analysis?.landmarks?.length >= 468)
+      && faceCandidates.some((f) => f.analysis?.landmarks?.length >= 468)
     );
 
-    const ordered = [...valid].sort((a, b) => Math.abs(b.analysis.yaw || 0) - Math.abs(a.analysis.yaw || 0));
+    const ordered = [...faceCandidates].sort((a, b) => Math.abs(b.analysis.yaw || 0) - Math.abs(a.analysis.yaw || 0));
     for (const fr of ordered) {
       const a = fr.analysis;
       const yaw = Math.max(-65, Math.min(65, a.yaw || 0));
@@ -408,8 +439,8 @@ export class OfflineHead3D {
     // Soft under-chin shadow on throat ring (makes jawline pop cleanly in 3D!)
     const chinAO = ctx.createLinearGradient(0, ah * 0.71, 0, ah * 0.85);
     chinAO.addColorStop(0.0, 'rgba(18,12,9,0)');
-    chinAO.addColorStop(0.45, 'rgba(18,12,9,0.40)');
-    chinAO.addColorStop(1.0, 'rgba(18,12,9,0.08)');
+    chinAO.addColorStop(0.45, 'rgba(18,12,9,0.34)');
+    chinAO.addColorStop(1.0, 'rgba(18,12,9,0.06)');
     ctx.fillStyle = chinAO;
     ctx.fillRect(0, ah * 0.71, aw, ah * 0.14);
 
@@ -417,7 +448,7 @@ export class OfflineHead3D {
     this.hasCanonicalFace = false;
     this.hasHairSuppressedTex = false;
 
-    const mpPrimary = [...valid]
+    const mpPrimary = [...faceCandidates]
       .filter((f) => f.analysis?.landmarks?.length >= 468)
       .sort((a, b) => Math.abs(a.analysis.yaw || 0) - Math.abs(b.analysis.yaw || 0))[0];
 
@@ -428,7 +459,7 @@ export class OfflineHead3D {
       this.hairBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.072);
 
       if (mpPrimary && getCanonicalFaceOBJ() && this.faceTex) {
-        const bakedFace = bakeCanonicalFaceTexture(mpPrimary, valid);
+        const bakedFace = bakeCanonicalFaceTexture(mpPrimary, faceCandidates);
         uploadTexture(this.gl, this.faceTex, bakedFace, false);
         this.faceBuffers = buildMorphedCanonicalFace(
           this.gl,
@@ -448,15 +479,31 @@ export class OfflineHead3D {
       }
     }
 
+    const hasSide90 = Boolean(left90Frame || right90Frame);
+    const hasBack = Boolean(backFrame);
+    const hasTop = Boolean(topFrame);
+    const coveragePct = Math.min(100, Math.round(
+      (hasCenter ? 32 : 24)
+      + (hasLeft ? 10 : 0) + (hasRight ? 10 : 0)
+      + (left90Frame ? 11 : 0) + (right90Frame ? 11 : 0)
+      + (hasBack ? 14 : 0)
+      + (hasTop ? 9 : 0)
+      + ((hasUp || hasDown) ? 3 : 0)
+    ));
+    const isFull360 = hasBack || hasTop || (Boolean(left90Frame) && Boolean(right90Frame));
+
     this.atlasCanvas = atlas;
     this.atlasInfo = {
       viewsUsed: valid.length,
       minYaw: Math.round(minYaw),
       maxYaw: Math.round(maxYaw),
       hasLeft, hasCenter, hasRight, hasUp, hasDown,
-      coveragePct: Math.min(100, Math.round(45 + (hasLeft ? 20 : 0) + (hasRight ? 20 : 0) + (hasCenter ? 10 : 0) + ((hasUp || hasDown) ? 5 : 0))),
+      hasSide90, hasBack, hasTop,
+      coveragePct,
       builtAt: Date.now(),
-      engine: this.hasCanonicalFace ? 'CAD Bust + MP478' : 'CAD Bust 3D',
+      engine: this.hasCanonicalFace
+        ? (isFull360 ? 'CAD 360° + MP478' : 'CAD Bust + MP478')
+        : (isFull360 ? 'CAD 360° Copy' : 'CAD Bust 3D'),
       idCode: this.cadMorph.idCode,
       summaryLabel: this.cadMorph.summaryLabel,
     };
@@ -928,8 +975,92 @@ function sampleFaceEdgeColors(img, a) {
       else if ((x <= 10 || x >= 38) && r > g * 0.96 && r > b * 1.04) { er += r; eg += g; eb += b; ec++; }
     }
     const midHex = mc > 6 ? rgbToHex(mr / mc, mg / mc, mb / mc) : (a.skinHex || '#be8d6c');
-    const edgeHex = ec > 8 ? rgbToHex((er / ec) * 0.9, (eg / ec) * 0.9, (eb / ec) * 0.9)
-      : rgbToHex(parseInt(midHex.slice(1, 3), 16) * 0.80, parseInt(midHex.slice(3, 5), 16) * 0.78, parseInt(midHex.slice(5, 7), 16) * 0.76);
+    // Keep edgeHex slightly closer to midHex so canonical face melts into bust with minimal tonal seam
+    const edgeHex = ec > 8 ? rgbToHex((er / ec) * 0.96, (eg / ec) * 0.96, (eb / ec) * 0.96)
+      : rgbToHex(parseInt(midHex.slice(1, 3), 16) * 0.90, parseInt(midHex.slice(3, 5), 16) * 0.88, parseInt(midHex.slice(5, 7), 16) * 0.86);
     return { midHex, edgeHex };
   } catch { return { midHex: a?.skinHex || '#be8d6c', edgeHex: null }; }
+}
+
+function sampleAverageHex(img, yStart = 0.25, yEnd = 0.65) {
+  try {
+    const tmp = document.createElement('canvas');
+    tmp.width = 24; tmp.height = 24;
+    const tctx = tmp.getContext('2d');
+    tctx.drawImage(img, 0, 0, 24, 24);
+    const d = tctx.getImageData(0, 0, 24, 24).data;
+    const y0 = Math.floor(yStart * 24), y1 = Math.ceil(yEnd * 24);
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let y = y0; y < y1; y++) for (let x = 6; x < 18; x++) {
+      const i = (y * 24 + x) * 4;
+      const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      if (lum < 8 || lum > 245) continue;
+      r += d[i]; g += d[i + 1]; b += d[i + 2]; c++;
+    }
+    return c > 4 ? rgbToHex(r / c, g / c, b / c) : null;
+  } catch { return null; }
+}
+
+function drawFeatheredAtlasPatch(ctx, img, cx, cy, destW, destH, alpha = 0.92) {
+  try {
+    const iw = img.naturalWidth || img.width || 640;
+    const ih = img.naturalHeight || img.height || 854;
+    const cropS = Math.min(iw, ih) * 0.92;
+    const sx = (iw - cropS) * 0.5;
+    const sy = Math.max(0, (ih - cropS) * 0.35);
+
+    const w = Math.max(32, Math.round(destW));
+    const h = Math.max(32, Math.round(destH));
+    const patch = document.createElement('canvas');
+    patch.width = w; patch.height = h;
+    const pctx = patch.getContext('2d');
+    pctx.drawImage(img, sx, sy, cropS, cropS, 0, 0, w, h);
+
+    pctx.globalCompositeOperation = 'destination-in';
+    pctx.save();
+    pctx.translate(w * 0.5, h * 0.5);
+    pctx.scale(1, h / w);
+    const r = w * 0.49;
+    const g = pctx.createRadialGradient(0, 0, r * 0.32, 0, 0, r);
+    g.addColorStop(0.0, 'rgba(0,0,0,1)');
+    g.addColorStop(0.62, 'rgba(0,0,0,0.88)');
+    g.addColorStop(1.0, 'rgba(0,0,0,0)');
+    pctx.fillStyle = g;
+    pctx.beginPath(); pctx.arc(0, 0, r, 0, Math.PI * 2); pctx.fill();
+    pctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(patch, cx - w * 0.5, cy - h * 0.5);
+    ctx.restore();
+  } catch {}
+}
+
+function drawFeatheredCrownPatch(ctx, img, aw, bandH, alpha = 0.92) {
+  try {
+    const iw = img.naturalWidth || img.width || 640;
+    const ih = img.naturalHeight || img.height || 640;
+    const cropS = Math.min(iw, ih) * 0.86;
+    const sx = (iw - cropS) * 0.5;
+    const sy = (ih - cropS) * 0.5;
+
+    const h = Math.round(bandH);
+    const patch = document.createElement('canvas');
+    patch.width = aw; patch.height = h;
+    const pctx = patch.getContext('2d');
+    pctx.drawImage(img, sx, sy, cropS, cropS, 0, 0, aw, h);
+
+    pctx.globalCompositeOperation = 'destination-in';
+    const g = pctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0.0, 'rgba(0,0,0,1)');
+    g.addColorStop(0.62, 'rgba(0,0,0,0.86)');
+    g.addColorStop(1.0, 'rgba(0,0,0,0)');
+    pctx.fillStyle = g;
+    pctx.fillRect(0, 0, aw, h);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(patch, 0, 0);
+    ctx.restore();
+  } catch {}
 }

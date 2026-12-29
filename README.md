@@ -4,7 +4,7 @@
 
 > **Strict Offline Guarantee:** Every HTTP `POST` upload is rejected with `405`, and a strict Content-Security-Policy (`default-src 'self'; connect-src 'self'; img-src 'self' data: blob:`) prevents your photos or video scans from ever leaving your device.
 
-## Highlights (v7.0 — AutoCAD Standard Anatomical 3D Head Bust + Pro Suite + 105 Auto Rules)
+## Highlights (v8.0 — True 360° Photo-Copy 3D Head Bust + Full-Screen Scan Studio + Pro Suite + 105 Auto Rules)
 
 ### 1. Mobile-First Native UX (Designed for 95% Mobile Use)
 - Sticky edge-to-edge **3:4 portrait stage** with safe-area insets (`viewport-fit=cover`, `100dvh`)

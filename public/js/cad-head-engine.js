@@ -72,7 +72,7 @@ function parseOBJ(txt) {
 /**
  * Computes exact proportional CAD morph multipliers from detected face properties.
  */
-export function computeCADMorph(analysis) {
+export function computeCADMorph(analysis, extraFrames = []) {
   const a = analysis || {};
   const shape = a.shape || 'oval';
   const ratio = clamp(Number(a.ratio) || 1.36, 1.12, 1.62);
@@ -82,15 +82,28 @@ export function computeCADMorph(analysis) {
   // Neutral canonical ratio ~1.36; scale proportionally around 1.0
   const widthMul = clamp(1.0 - (ratio - 1.36) * 0.30, 0.84, 1.14);
   const heightMul = clamp(1.0 + (ratio - 1.36) * 0.32, 0.88, 1.16);
-  const depthMul = clamp(1.0 + (shape === 'round' ? 0.04 : shape === 'oblong' ? -0.04 : 0), 0.90, 1.08);
+  let depthMul = clamp(1.0 + (shape === 'round' ? 0.04 : shape === 'oblong' ? -0.04 : 0), 0.90, 1.08);
   const jawScale = clamp(jawRatio / 0.80, 0.84, 1.16);
   const foreheadScale = clamp(foreheadRatio / 0.84, 0.88, 1.12);
   const cheekMul = shape === 'diamond' ? 1.07 : shape === 'round' ? 1.05 : shape === 'square' ? 1.02 : 1.0;
   const chinProj = shape === 'heart' || shape === 'diamond' ? 0.06 : 0.0;
   const neckScale = clamp((widthMul + jawScale) * 0.5, 0.88, 1.14);
 
+  // Refine skull front-to-back depth slightly when real ±90° side-profile frames are supplied
+  const list = Array.isArray(extraFrames) ? extraFrames : [];
+  const hasSide = list.some((f) => f.angleId === 'left90' || f.angleId === 'right90' || Math.abs(f.analysis?.yaw || 0) >= 60);
+  const hasBack = list.some((f) => f.angleId === 'back' || Math.abs(f.analysis?.yaw || 0) >= 135);
+  const hasTop = list.some((f) => f.angleId === 'top' || (f.analysis?.pitch || 0) >= 55);
+  if (hasSide) {
+    const sideF = list.find((f) => f.angleId === 'left90' || f.angleId === 'right90');
+    const sideRatio = Number(sideF?.analysis?.ratio);
+    if (Number.isFinite(sideRatio) && sideRatio > 0.9 && sideRatio < 1.8) {
+      depthMul = clamp(depthMul * (0.94 + (1.42 - sideRatio) * 0.14), 0.90, 1.14);
+    }
+  }
+  const is360 = hasSide && (hasBack || hasTop);
   const shapeCode = shape.slice(0, 3).toUpperCase();
-  const idCode = `CAD-${shapeCode}-${Math.round(ratio * 100)}-${Math.round(jawRatio * 100)}`;
+  const idCode = `CAD-${shapeCode}-${Math.round(ratio * 100)}-${Math.round(jawRatio * 100)}${is360 ? '-360' : ''}`;
 
   return {
     shape,
@@ -102,7 +115,8 @@ export function computeCADMorph(analysis) {
     cheekMul,
     chinProj,
     neckScale,
-    summaryLabel: `${shape.charAt(0).toUpperCase() + shape.slice(1)} · W ${Math.round(widthMul * 100)}% · H ${Math.round(heightMul * 100)}% · Jaw ${Math.round(jawRatio * 100)}%`,
+    is360,
+    summaryLabel: `${shape.charAt(0).toUpperCase() + shape.slice(1)} · W ${Math.round(widthMul * 100)}% · H ${Math.round(heightMul * 100)}% · Jaw ${Math.round(jawRatio * 100)}%${is360 ? ' · 360°' : ''}`,
     idCode,
   };
 }

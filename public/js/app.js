@@ -55,9 +55,11 @@ const state = {
   autoEnabledCats: (() => { try { return JSON.parse(localStorage.getItem('ds_auto_cats') || '{}'); } catch { return {}; } })(),
   lastAutoSummary: null,
   scanTab: 'clips',
+  scanMode: (() => { try { return localStorage.getItem('ds_scan_mode') === 'quick5' ? 'quick5' : 'full8'; } catch { return 'full8'; } })(),
+  scanFacing: 'user',
   clipDurationSec: 3,
   activeAngleIdx: 0,
-  clipSlots: [null, null, null, null, null],
+  clipSlots: new Array(8).fill(null),
   countdownTimer: null,
   lockHair: false,
   brushActive: false,
@@ -879,27 +881,33 @@ async function ingestScanFrames(items) {
     const dataUrl = typeof raw === 'string' ? raw : raw?.dataUrl;
     const hintYaw = typeof raw === 'object' && raw !== null ? raw.hintYaw : undefined;
     const hintPitch = typeof raw === 'object' && raw !== null ? raw.hintPitch : undefined;
+    const angleId = typeof raw === 'object' && raw !== null ? (raw.angleId || '') : '';
+    const slotLabel = typeof raw === 'object' && raw !== null ? (raw.slotLabel || '') : '';
     if (!dataUrl) continue;
     try {
       const img = await loadImage(dataUrl);
       let analysis = analyzeFaceOffline(img, null);
-      if (isMediaPipeReady()) {
+      const isRearOrTop = angleId === 'back' || angleId === 'top';
+      if (!isRearOrTop && isMediaPipeReady()) {
         analysis = enrichAnalysisWithMediaPipe(img, analysis);
       }
-      // Apply guided angle hint ONLY when pure-JS fallback ran (MediaPipe gives exact 4×4 pose!)
-      if (analysis.engine !== 'mediapipe-478') {
+      // Preserve explicit angle guidance for Back/Top/90° or pure-JS fallback
+      if (isRearOrTop || analysis.engine !== 'mediapipe-478') {
         if (hintYaw !== undefined) {
-          if (Math.abs(hintYaw) >= 18 && Math.abs(analysis.yaw || 0) < 12) {
+          if (isRearOrTop || (Math.abs(hintYaw) >= 18 && Math.abs(analysis.yaw || 0) < 12)) {
             analysis.yaw = hintYaw;
           } else if (hintYaw === 0 && Math.abs(analysis.yaw || 0) > 16) {
             analysis.yaw = Math.round((analysis.yaw || 0) * 0.35);
           }
         }
-        if (hintPitch !== undefined && Math.abs(hintPitch) >= 8 && Math.abs(analysis.pitch || 0) < 6) {
+        if (hintPitch !== undefined && (isRearOrTop || (Math.abs(hintPitch) >= 8 && Math.abs(analysis.pitch || 0) < 6))) {
           analysis.pitch = hintPitch;
         }
       }
-      frames.push({ dataUrl, image: img, analysis });
+      // Keep explicit full-profile side tag even if MediaPipe saw partial yaw
+      if (angleId === 'left90' && (analysis.yaw || 0) > -65) analysis.yaw = -90;
+      if (angleId === 'right90' && (analysis.yaw || 0) < 65) analysis.yaw = 90;
+      frames.push({ dataUrl, image: img, analysis, angleId, slotLabel });
     } catch {}
     if (i % 4 === 0) {
       setBuildProgress(18 + Math.round(((i + 1) / items.length) * 42), `1/4 Analyzing frame ${i + 1}/${items.length}...`);
@@ -916,14 +924,16 @@ async function ingestScanFrames(items) {
 
   setBuildProgress(68, '2/4 Computing 3D multi-angle consensus structure...');
   await new Promise((r) => setTimeout(r, 20));
-  const consensus = aggregateScanProfiles(frames);
+  // Compute facial consensus only from front/side frames (skip back/top hair shots!)
+  const faceFrames = frames.filter((f) => f.angleId !== 'back' && f.angleId !== 'top');
+  const consensus = aggregateScanProfiles(faceFrames.length ? faceFrames : frames);
   if (consensus) {
     state.analysis = consensus;
     const rec = runRecommendationEngine(consensus, state.preferredGender, frames.length);
     state.selectedStyleId = rec.bestPick.id;
   }
 
-  setBuildProgress(86, '3/4 Stitching 1024×768 cylindrical 3D head atlas...');
+  setBuildProgress(86, '3/4 Stitching 360° photo-copy 3D head atlas...');
   await new Promise((r) => setTimeout(r, 20));
   head3d.buildAtlas(frames, state.analysis);
   head3d.showAtlas = false;
@@ -1092,43 +1102,101 @@ async function captureCameraPhoto() {
   showToast('Captured offline — best hairstyle applied!');
 }
 
-const SCAN_ANGLES = [
+const SCAN_ANGLES_FULL8 = [
   {
-    id: 'front', arrow: '●', label: 'Front', hiLabel: 'सीधा', hintYaw: 0, hintPitch: 0,
-    enTip: 'Look straight at the camera with a neutral calm face.',
+    id: 'front', arrow: '●', label: 'Front', hiLabel: 'सीधा', hintYaw: 0, hintPitch: 0, needsTimer: false,
+    enTip: 'Look straight at the camera with calm open eyes.',
     hiTip: 'सीधे कैमरे की तरफ शांत चेहरे से देखें।',
     enVoice: 'Look straight ahead',
     hiVoice: 'सीधे कैमरे की तरफ देखें',
   },
   {
-    id: 'left', arrow: '←', label: 'Left', hiLabel: 'बाएँ', hintYaw: -32, hintPitch: 0,
-    enTip: 'Start looking Front, then slowly turn your head LEFT.',
-    hiTip: 'पहले सीधा देखें, फिर धीरे-धीरे सिर बाएँ घुमाएँ।',
-    enVoice: 'Turn slowly to your left',
-    hiVoice: 'धीरे से बाएँ घूम जाएँ',
+    id: 'left45', arrow: '↖', label: 'Left 45°', hiLabel: 'बाएँ 45°', hintYaw: -36, hintPitch: 0, needsTimer: false,
+    enTip: 'Turn your head slightly LEFT (halfway toward your shoulder).',
+    hiTip: 'धीरे-धीरे सिर थोड़ा बाएँ (45°) घुमाएँ।',
+    enVoice: 'Turn slightly left',
+    hiVoice: 'थोड़ा बाएँ घुमाएँ',
   },
   {
-    id: 'right', arrow: '→', label: 'Right', hiLabel: 'दाएँ', hintYaw: 32, hintPitch: 0,
-    enTip: 'Start looking Front, then slowly turn your head RIGHT.',
-    hiTip: 'पहले सीधा देखें, फिर धीरे-धीरे सिर दाएँ घुमाएँ।',
-    enVoice: 'Turn slowly to your right',
-    hiVoice: 'धीरे से दाएँ घूम जाएँ',
+    id: 'right45', arrow: '↗', label: 'Right 45°', hiLabel: 'दाएँ 45°', hintYaw: 36, hintPitch: 0, needsTimer: false,
+    enTip: 'Turn your head slightly RIGHT (halfway toward your shoulder).',
+    hiTip: 'धीरे-धीरे सिर थोड़ा दाएँ (45°) घुमाएँ।',
+    enVoice: 'Turn slightly right',
+    hiVoice: 'थोड़ा दाएँ घुमाएँ',
   },
   {
-    id: 'up', arrow: '↑', label: 'Up', hiLabel: 'ऊपर', hintYaw: 0, hintPitch: 14,
-    enTip: 'Start looking Front, then gently tilt your chin UP.',
-    hiTip: 'पहले सीधा देखें, फिर हल्का सा ऊपर देखें।',
-    enVoice: 'Tilt slightly up',
+    id: 'left90', arrow: '←', label: 'Left Side', hiLabel: 'बायाँ साइड', hintYaw: -90, hintPitch: 0, needsTimer: true,
+    enTip: 'Full LEFT ear & side profile (90°). Tap Timer or Flip cam!',
+    hiTip: 'पूरा बायाँ कान और साइड प्रोफ़ाइल (90°) दिखाएँ।',
+    enVoice: 'Show your full left ear profile',
+    hiVoice: 'पूरा बायाँ साइड प्रोफ़ाइल दिखाएँ',
+  },
+  {
+    id: 'right90', arrow: '→', label: 'Right Side', hiLabel: 'दायाँ साइड', hintYaw: 90, hintPitch: 0, needsTimer: true,
+    enTip: 'Full RIGHT ear & side profile (90°). Tap Timer or Flip cam!',
+    hiTip: 'पूरा दायाँ कान और साइड प्रोफ़ाइल (90°) दिखाएँ।',
+    enVoice: 'Show your full right ear profile',
+    hiVoice: 'पूरा दायाँ साइड प्रोफ़ाइल दिखाएँ',
+  },
+  {
+    id: 'back', arrow: '↺', label: 'Back', hiLabel: 'पीछे', hintYaw: 180, hintPitch: 0, needsTimer: true,
+    enTip: 'Hold phone behind your head for back hair & nape (auto 3s beep).',
+    hiTip: 'फ़ोन सिर के पीछे रखें (3 सेकंड काउंटडाउन और बीप)।',
+    enVoice: 'Hold camera behind your head',
+    hiVoice: 'कैमरा सिर के पीछे रखें',
+  },
+  {
+    id: 'top', arrow: '⊤', label: 'Top Crown', hiLabel: 'ऊपर से', hintYaw: 0, hintPitch: 80, needsTimer: true,
+    enTip: 'Hold phone above your head to capture crown hair & parting.',
+    hiTip: 'फ़ोन सिर के ऊपर रखकर क्राउन और माँग की फ़ोटो लें।',
+    enVoice: 'Hold camera above your head',
+    hiVoice: 'कैमरा सिर के ऊपर रखें',
+  },
+  {
+    id: 'up', arrow: '↑', label: 'Chin Up', hiLabel: 'थोड़ा ऊपर', hintYaw: 0, hintPitch: 16, needsTimer: false,
+    enTip: 'Gently tilt chin UP to capture crisp jawline & throat.',
+    hiTip: 'हल्का सा ऊपर देखें ताकि जॉलाइन साफ़ आए।',
+    enVoice: 'Tilt chin slightly up',
     hiVoice: 'हल्का सा ऊपर देखें',
   },
+];
+
+const SCAN_ANGLES_QUICK5 = [
+  SCAN_ANGLES_FULL8[0],
+  SCAN_ANGLES_FULL8[1],
+  SCAN_ANGLES_FULL8[2],
+  SCAN_ANGLES_FULL8[7],
   {
-    id: 'down', arrow: '↓', label: 'Down', hiLabel: 'नीचे', hintYaw: 0, hintPitch: -14,
-    enTip: 'Start looking Front, then gently tilt your chin DOWN.',
-    hiTip: 'पहले सीधा देखें, फिर हल्का सा नीचे देखें।',
+    id: 'down', arrow: '↓', label: 'Down', hiLabel: 'नीचे', hintYaw: 0, hintPitch: -16, needsTimer: false,
+    enTip: 'Gently tilt your chin DOWN to show upper hairline.',
+    hiTip: 'हल्का सा नीचे देखें ताकि हेयरलाइन दिखे।',
     enVoice: 'Tilt slightly down',
     hiVoice: 'हल्का सा नीचे देखें',
   },
 ];
+
+function getScanAngles() {
+  return state.scanMode === 'quick5' ? SCAN_ANGLES_QUICK5 : SCAN_ANGLES_FULL8;
+}
+
+function playBeep(freq = 880, durMs = 95, vol = 0.14) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!playBeep.ctx) playBeep.ctx = new AudioCtx();
+    const ctx = playBeep.ctx;
+    if (ctx.state === 'suspended') ctx.resume();
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(vol, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durMs / 1000);
+    osc.connect(g); g.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + durMs / 1000);
+  } catch {}
+}
 
 function stopVoice() {
   try {
@@ -1165,6 +1233,55 @@ function syncAutoSaveButton() {
     : (state.lang === 'hi' ? 'ऑटो-सेव OFF' : 'Auto-Save OFF');
 }
 
+function syncScanModePills() {
+  const is8 = state.scanMode !== 'quick5';
+  if ($('btnScanMode8')) {
+    $('btnScanMode8').classList.toggle('active', is8);
+    $('btnScanMode8').setAttribute('aria-pressed', String(is8));
+  }
+  if ($('btnScanMode5')) {
+    $('btnScanMode5').classList.toggle('active', !is8);
+    $('btnScanMode5').setAttribute('aria-pressed', String(!is8));
+  }
+}
+
+function switchScanMode(mode) {
+  const next = mode === 'quick5' ? 'quick5' : 'full8';
+  if (state.scanMode === next) return;
+  stopScanAll();
+  state.scanMode = next;
+  try { localStorage.setItem('ds_scan_mode', next); } catch {}
+  state.clipSlots = new Array(getScanAngles().length).fill(null);
+  state.activeAngleIdx = 0;
+  syncScanModePills();
+  renderScanSlots();
+  renderAutoRoadmap(-1, 2);
+  if (state.autoSaveScan && state.scanStream && state.scanTab === 'clips') startPoseAutoCapture();
+}
+
+async function flipScanCamera() {
+  stopScanAll();
+  state.scanFacing = state.scanFacing === 'user' ? 'environment' : 'user';
+  const v = $('scanVideo');
+  if (v) v.style.transform = state.scanFacing === 'user' ? 'scaleX(-1)' : 'none';
+  stopStream(state.scanStream);
+  state.scanStream = null;
+  try {
+    state.scanStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: state.scanFacing } },
+      audio: false,
+    });
+    v.srcObject = state.scanStream;
+    showToast(state.scanFacing === 'environment' ? 'Rear camera active (great for Back/Top!)' : 'Front selfie camera active');
+    if (state.autoSaveScan && state.scanTab === 'clips' && !getScanAngles()[state.activeAngleIdx]?.needsTimer) {
+      startPoseAutoCapture();
+    }
+  } catch (e) {
+    state.scanFacing = state.scanFacing === 'user' ? 'environment' : 'user';
+    showToast(`Camera switch unavailable (${e.name})`);
+  }
+}
+
 function stopScanAll() {
   state.scanCancelled = true;
   if (state.scanPrepTimer) { clearInterval(state.scanPrepTimer); state.scanPrepTimer = null; }
@@ -1178,32 +1295,33 @@ function stopScanAll() {
   if ($('scanFlash')) $('scanFlash').hidden = true;
   $('btnStopScan').hidden = true;
   $('btnStopAuto').hidden = true;
-  $('btnRecordAngle').disabled = false;
-  $('btnSnapAngle').disabled = false;
-  $('btnUploadAngle').disabled = false;
+  if ($('btnRecordAngle')) $('btnRecordAngle').disabled = false;
+  if ($('btnSnapAngle')) $('btnSnapAngle').disabled = false;
+  if ($('btnUploadAngle')) $('btnUploadAngle').disabled = false;
+  if ($('btnTimerAngle')) $('btnTimerAngle').disabled = false;
   syncAutoSaveButton();
-  $('btnStartScan').disabled = false;
-  $('btnScan15s').disabled = false;
+  if ($('btnStartScan')) $('btnStartScan').disabled = false;
+  if ($('btnScan15s')) $('btnScan15s').disabled = false;
 }
 
 /**
- * Hands-free MediaPipe Auto-Match Auto-Save (ON by default inside #scanModal!):
- * The instant the live webcam face matches the active angle with open eyes,
- * it flashes, auto-saves the photo, announces the next angle, and auto-builds 3D at 5/5!
+ * Hands-free MediaPipe Auto-Match Auto-Save (works seamlessly for Front, ±45°, Chin Up/Down,
+ * AND auto-grabs ±90° profiles when turned far enough; prompts 3s Timer + Beep for Back/Top!).
  */
 async function startPoseAutoCapture() {
   if (!state.scanStream || !state.autoSaveScan || state.scanTab !== 'clips') return;
+  const angles = getScanAngles();
   stopScanAll();
   state.scanCancelled = false;
   const isHi = state.lang === 'hi';
   syncAutoSaveButton();
   $('btnStopScan').hidden = false;
-  $('scanCue').textContent = isHi ? 'ऑफलाइन 478-लैंडमार्क इंजन तैयार हो रहा है…' : 'Starting live auto-match…';
+  $('scanCue').textContent = isHi ? 'ऑफलाइन 478-लैंडमार्क इंजन तैयार…' : 'Starting live auto-match…';
   await initMediaPipe();
   if (!isMediaPipeReady() || state.scanCancelled || !state.scanStream || !state.autoSaveScan || state.scanTab !== 'clips') {
     if (!isMediaPipeReady() && !state.scanCancelled) {
       $('btnStopScan').hidden = true;
-      $('scanCue').textContent = 'Auto-match unavailable — tap Record (3s) or Snap!';
+      $('scanCue').textContent = 'Auto-match unavailable — tap Snap / Timer / Upload!';
     }
     return;
   }
@@ -1213,7 +1331,7 @@ async function startPoseAutoCapture() {
   const firstIdx = state.clipSlots[state.activeAngleIdx] ? advanceToNextEmptyAngle(state.activeAngleIdx) : state.activeAngleIdx;
   if (firstIdx >= 0) state.activeAngleIdx = firstIdx;
   renderScanSlots();
-  let ang = SCAN_ANGLES[state.activeAngleIdx];
+  let ang = angles[state.activeAngleIdx];
   speakCue(isHi ? `ऑटो-सेव चालू। ${ang.hiVoice}` : `Auto-save active. ${ang.enVoice}`);
 
   let busy = false;
@@ -1222,31 +1340,46 @@ async function startPoseAutoCapture() {
   poseAutoTimer = setInterval(async () => {
     if (state.scanCancelled || busy || !state.scanStream || $('scanModal').hidden || !$('scanVideo').videoWidth) return;
     if (Date.now() < cooldownUntil) return;
+    const curAngles = getScanAngles();
+    ang = curAngles[state.activeAngleIdx];
+    if (!ang) return;
+
+    // Back / Top cannot be face-detected; guide user calmly to tap 3s Timer or Upload!
+    if (ang.id === 'back' || ang.id === 'top') {
+      holdTicks = 0;
+      $('scanGuide').classList.remove('matched');
+      $('scanCue').textContent = isHi
+        ? `${ang.arrow} ${ang.hiLabel}: 3s Timer दबाएँ (बीप के साथ सेव) या Flip ⇄ करें`
+        : `${ang.arrow} ${ang.label}: tap 3s Timer (auto-beep!) or Upload`;
+      return;
+    }
+
     busy = true;
     try {
-      ang = SCAN_ANGLES[state.activeAngleIdx];
       const v = $('scanVideo');
       const dataUrl = snapVideoFrame(v);
       const im = await loadImage(dataUrl);
       const mp = enrichAnalysisWithMediaPipe(im, { detected: false, yaw: 0, pitch: 0 });
       if (mp.engine === 'mediapipe-478') {
         const y = mp.yaw || 0, p = mp.pitch || 0;
-        const okEyes = (mp.neutralityScore ?? 100) >= 62;
+        const okEyes = (mp.neutralityScore ?? 100) >= 60;
         let hit = false;
         if (ang.id === 'front') hit = Math.abs(y) <= 12 && Math.abs(p) <= 10;
-        else if (ang.id === 'left') hit = y <= -18;
-        else if (ang.id === 'right') hit = y >= 18;
+        else if (ang.id === 'left45' || ang.id === 'left') hit = y <= -18 && y >= -62;
+        else if (ang.id === 'right45' || ang.id === 'right') hit = y >= 18 && y <= 62;
+        else if (ang.id === 'left90') hit = y <= -50;
+        else if (ang.id === 'right90') hit = y >= 50;
         else if (ang.id === 'up') hit = p >= 8;
         else if (ang.id === 'down') hit = p <= -8;
 
         if (hit && okEyes) {
           holdTicks++;
           $('scanGuide').classList.add('matched');
-          $('scanCue').textContent = `${ang.arrow} Match locked! Auto-saving… (${y}°/${p}°)`;
+          $('scanCue').textContent = `${ang.arrow} Locked! Auto-saving… (${y}°/${p}°)`;
           if (holdTicks >= 2) {
             holdTicks = 0;
-            cooldownUntil = Date.now() + 800;
-            // Subtle shutter flash so user immediately knows photo was auto-saved!
+            cooldownUntil = Date.now() + 850;
+            playBeep(980, 90, 0.14);
             if ($('scanFlash')) {
               $('scanFlash').hidden = false;
               setTimeout(() => { if ($('scanFlash')) $('scanFlash').hidden = true; }, 110);
@@ -1254,20 +1387,20 @@ async function startPoseAutoCapture() {
             state.clipSlots[state.activeAngleIdx] = {
               angleId: ang.id,
               thumbUrl: dataUrl,
-              items: [{ dataUrl, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
+              items: [{ dataUrl, angleId: ang.id, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
             };
             const nextIdx = advanceToNextEmptyAngle(state.activeAngleIdx);
             $('scanGuide').classList.remove('matched');
             renderScanSlots();
             haptic(18);
             if (nextIdx >= 0) {
-              const nxt = SCAN_ANGLES[nextIdx];
+              const nxt = curAngles[nextIdx];
               showToast(`✓ ${ang.label} auto-saved! Next: ${nxt.label}`);
               speakCue(isHi ? `${ang.hiLabel} सेव हो गया! अब ${nxt.hiVoice}` : `${ang.label} saved! Now ${nxt.enVoice}`);
             } else {
-              speakCue(isHi ? 'पाँचों एंगल सेव हो गए! 3D हेड मॉडल बन रहा है।' : 'All 5 angles auto-saved! Building your 3D head model.');
+              speakCue(isHi ? 'सभी एंगल सेव हो गए! 360° 3D हेड बन रहा है।' : 'All angles saved! Building your 360° 3D head.');
               stopScanAll();
-              showToast('All 5/5 angles auto-saved — building 3D Head!');
+              showToast(`All ${curAngles.length}/${curAngles.length} angles saved — building 3D Head!`);
               setTimeout(() => { build3DFrom5Clips(); }, 600);
             }
           }
@@ -1276,16 +1409,18 @@ async function startPoseAutoCapture() {
           $('scanGuide').classList.remove('matched');
           $('scanCue').textContent = !okEyes
             ? `${ang.arrow} Open eyes · ${isHi ? ang.hiLabel : ang.label}`
-            : `${ang.arrow} ${isHi ? ang.hiLabel : ang.label} · Live Yaw ${y}° / Pitch ${p}°`;
+            : `${ang.arrow} ${isHi ? ang.hiLabel : ang.label} · Yaw ${y}° / Pitch ${p}°`;
         }
       } else {
         holdTicks = 0;
         $('scanGuide').classList.remove('matched');
-        $('scanCue').textContent = `${ang.arrow} Center face inside oval (${isHi ? ang.hiLabel : ang.label})`;
+        $('scanCue').textContent = (ang.id === 'left90' || ang.id === 'right90')
+          ? `${ang.arrow} Hold side profile & tap 3s Timer / Snap`
+          : `${ang.arrow} Center face inside oval (${isHi ? ang.hiLabel : ang.label})`;
       }
     } catch {}
     busy = false;
-  }, 180);
+  }, 190);
 }
 
 function runPrepCountdown(subText, voiceText, onReady) {
@@ -1295,6 +1430,7 @@ function runPrepCountdown(subText, voiceText, onReady) {
   $('scanCountdown').hidden = false;
   $('scanCountdownNum').textContent = String(c);
   $('scanCountdownSub').textContent = subText;
+  playBeep(660, 80, 0.12);
   speakCue(voiceText);
   state.scanPrepTimer = setInterval(() => {
     if (state.scanCancelled) {
@@ -1308,12 +1444,39 @@ function runPrepCountdown(subText, voiceText, onReady) {
       clearInterval(state.scanPrepTimer);
       state.scanPrepTimer = null;
       $('scanCountdown').hidden = true;
+      playBeep(1120, 140, 0.18);
       onReady();
     } else {
       $('scanCountdownNum').textContent = String(c);
+      playBeep(720 + (3 - c) * 90, 75, 0.12);
       if (c === 1 && !('speechSynthesis' in window && window.speechSynthesis.speaking)) speakCue('1');
     }
   }, 950);
+}
+
+function timerSnapAngle(slotIdx = state.activeAngleIdx) {
+  if (!state.scanStream || !$('scanVideo').videoWidth) {
+    showToast('Camera unavailable — tap Upload in More ▾.');
+    return;
+  }
+  const angles = getScanAngles();
+  const ang = angles[slotIdx];
+  if (!ang) return;
+  const isHi = state.lang === 'hi';
+  stopScanAll();
+  $('btnStopScan').hidden = false;
+  const voiceIntro = isHi
+    ? `${ang.hiLabel}. ${ang.hiTip} तीन, दो, एक.`
+    : `${ang.label}. ${ang.enTip} 3, 2, 1.`;
+  runPrepCountdown(isHi ? ang.hiTip : ang.enTip, voiceIntro, () => {
+    if ($('scanFlash')) {
+      $('scanFlash').hidden = false;
+      setTimeout(() => { if ($('scanFlash')) $('scanFlash').hidden = true; }, 120);
+    }
+    snapAnglePhoto(slotIdx);
+    stopScanAll();
+    if (state.autoSaveScan && state.scanTab === 'clips') startPoseAutoCapture();
+  });
 }
 
 function syncVoiceButton() {
@@ -1321,9 +1484,7 @@ function syncVoiceButton() {
   if (!btn) return;
   btn.classList.toggle('on', state.voiceGuide);
   btn.setAttribute('aria-pressed', String(state.voiceGuide));
-  btn.textContent = state.voiceGuide
-    ? (state.lang === 'hi' ? 'वॉइस ON' : 'Voice ON')
-    : (state.lang === 'hi' ? 'वॉइस OFF' : 'Voice OFF');
+  btn.textContent = state.voiceGuide ? '🔊' : '🔇';
 }
 
 function switchScanTab(tab) {
@@ -1342,7 +1503,7 @@ function switchScanTab(tab) {
   if (tab === 'auto') {
     renderAutoRoadmap(-1, 2);
     $('scanDirArrow').textContent = '●';
-    $('scanDirText').textContent = state.lang === 'hi' ? '5-एंगल प्लान (2s/स्टेप)' : '5-Angle Plan (2s/step)';
+    $('scanDirText').textContent = state.lang === 'hi' ? `${getScanAngles().length}-एंगल प्लान` : `${getScanAngles().length}-Angle Plan`;
   } else if (tab === 'clips') {
     renderScanSlots();
   }
@@ -1353,10 +1514,10 @@ function renderAutoRoadmap(activeIdx = -1, perSec = 2) {
   if (!box) return;
   const isHi = state.lang === 'hi';
   box.innerHTML = '';
-  SCAN_ANGLES.forEach((ang, i) => {
+  getScanAngles().forEach((ang, i) => {
     const chip = document.createElement('span');
     chip.className = 'scan-chip' + (i === activeIdx ? ' active' : (activeIdx > i ? ' done' : ''));
-    chip.textContent = `${i + 1}. ${ang.arrow} ${isHi ? ang.hiLabel : ang.label} (${perSec}s)`;
+    chip.textContent = `${i + 1}. ${ang.arrow} ${isHi ? ang.hiLabel : ang.label}`;
     box.appendChild(chip);
   });
 }
@@ -1364,12 +1525,14 @@ function renderAutoRoadmap(activeIdx = -1, perSec = 2) {
 function renderScanSlots() {
   const grid = $('scanSlotsGrid');
   if (!grid) return;
+  const angles = getScanAngles();
   const isHi = state.lang === 'hi';
-  const active = SCAN_ANGLES[state.activeAngleIdx] || SCAN_ANGLES[0];
+  if (state.activeAngleIdx >= angles.length) state.activeAngleIdx = 0;
+  const active = angles[state.activeAngleIdx] || angles[0];
   let doneCount = 0;
   grid.innerHTML = '';
 
-  SCAN_ANGLES.forEach((ang, i) => {
+  angles.forEach((ang, i) => {
     const slot = state.clipSlots[i];
     if (slot) doneCount++;
     const btn = document.createElement('button');
@@ -1384,34 +1547,48 @@ function renderScanSlots() {
       state.activeAngleIdx = i;
       renderScanSlots();
       speakCue(isHi ? ang.hiTip : ang.enTip);
+      const sel = grid.children[i];
+      if (sel?.scrollIntoView) sel.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     });
     grid.appendChild(btn);
   });
 
   const activeDone = !!state.clipSlots[state.activeAngleIdx];
   $('scanDirArrow').textContent = active.arrow;
-  $('scanDirText').textContent = `${state.activeAngleIdx + 1}/5 ${isHi ? active.hiLabel : active.label}${activeDone ? ' ✓' : ''}`;
-  $('scanActiveInfo').innerHTML = isHi
-    ? `<b>${active.arrow} ${active.hiLabel}:</b> ${active.hiTip} (${state.clipDurationSec}s)`
-    : `<b>${active.arrow} ${active.label}:</b> ${active.enTip} (${state.clipDurationSec}s)`;
-  $('btnRecordAngle').textContent = activeDone
-    ? (isHi ? `फिर रिकॉर्ड (${state.clipDurationSec}s)` : `Retake ${active.label} (${state.clipDurationSec}s)`)
-    : (isHi ? `${active.hiLabel} रिकॉर्ड (${state.clipDurationSec}s)` : `Record ${active.label} (${state.clipDurationSec}s)`);
-  $('scanCue').textContent = isHi
-    ? `${active.arrow} ${active.hiLabel} चुनें और ${state.clipDurationSec}s क्लिप लें`
-    : `${active.arrow} ${active.label} — tap Record (${state.clipDurationSec}s) or Upload`;
+  $('scanDirText').textContent = `${state.activeAngleIdx + 1}/${angles.length} ${isHi ? active.hiLabel : active.label}${activeDone ? ' ✓' : ''}`;
+  if ($('scanActiveInfo')) {
+    $('scanActiveInfo').innerHTML = isHi
+      ? `<b>${active.arrow} ${active.hiLabel}:</b> ${active.hiTip}`
+      : `<b>${active.arrow} ${active.label}:</b> ${active.enTip}`;
+  }
+  if ($('btnRecordAngle')) {
+    $('btnRecordAngle').textContent = activeDone
+      ? (isHi ? `फिर रिकॉर्ड (${state.clipDurationSec}s)` : `Retake Clip (${state.clipDurationSec}s)`)
+      : (isHi ? `क्लिप रिकॉर्ड (${state.clipDurationSec}s)` : `Record Clip (${state.clipDurationSec}s)`);
+  }
+  if ($('scanShutterLabel')) {
+    $('scanShutterLabel').textContent = active.needsTimer
+      ? (isHi ? '3s टाइमर' : '3s Timer')
+      : (isHi ? 'स्नैप' : 'Snap');
+  }
+  if ($('scanShutterIcon')) $('scanShutterIcon').textContent = active.needsTimer ? '⏱' : '◎';
+  $('scanCue').textContent = active.needsTimer
+    ? (isHi ? `${active.arrow} ${active.hiLabel}: 3s Timer दबाएँ या ⇄ Rear Cam` : `${active.arrow} ${active.label}: tap 3s Timer (auto-beep) or ⇄ Cam`)
+    : (isHi ? `${active.arrow} ${active.hiLabel} — ${active.hiTip}` : `${active.arrow} ${active.label} — ${active.enTip}`);
 
   const buildBtn = $('btnBuild5Clip3D');
   buildBtn.disabled = doneCount === 0;
   buildBtn.classList.toggle('ready', doneCount >= 3);
   buildBtn.textContent = isHi
-    ? `3D हेड मॉडल बनाएँ (${doneCount}/5)`
-    : `Build 3D Head Model (${doneCount}/5)`;
+    ? `3D मॉडल (${doneCount}/${angles.length})`
+    : `Build 3D (${doneCount}/${angles.length})`;
+  syncScanModePills();
 }
 
 function advanceToNextEmptyAngle(fromIdx) {
-  for (let offset = 1; offset <= SCAN_ANGLES.length; offset++) {
-    const idx = (fromIdx + offset) % SCAN_ANGLES.length;
+  const angles = getScanAngles();
+  for (let offset = 1; offset <= angles.length; offset++) {
+    const idx = (fromIdx + offset) % angles.length;
     if (!state.clipSlots[idx]) {
       state.activeAngleIdx = idx;
       return idx;
@@ -1425,22 +1602,31 @@ async function openScanModal() {
   $('scanError').hidden = true;
   $('scanCue').hidden = false;
   $('scanGuide').hidden = false;
+  if ($('scanMoreDrawer')) $('scanMoreDrawer').hidden = true;
+  if ($('btnToggleScanMore')) {
+    $('btnToggleScanMore').setAttribute('aria-expanded', 'false');
+    $('btnToggleScanMore').textContent = 'More ▾';
+  }
   stopScanAll();
   syncVoiceButton();
+  syncScanModePills();
   switchScanTab(state.scanTab || 'clips');
   renderScanSlots();
   renderAutoRoadmap(-1, 2);
+
+  const v = $('scanVideo');
+  if (v) v.style.transform = state.scanFacing === 'user' ? 'scaleX(-1)' : 'none';
 
   if (!navigator.mediaDevices?.getUserMedia) {
     $('scanError').hidden = false;
     $('scanGuide').hidden = true;
     $('scanDirBanner').hidden = true;
     $('scanCue').hidden = true;
-    $('scanError').textContent = 'Camera unavailable — tap Upload on any angle or use Gallery tab!';
+    $('scanError').textContent = 'Camera unavailable — tap More ▾ → Upload Angle or Gallery!';
     return;
   }
   try {
-    state.scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+    state.scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: state.scanFacing } }, audio: false });
     $('scanVideo').srcObject = state.scanStream;
     if (state.autoSaveScan && state.scanTab === 'clips') {
       startPoseAutoCapture();
@@ -1450,16 +1636,17 @@ async function openScanModal() {
     $('scanGuide').hidden = true;
     $('scanDirBanner').hidden = true;
     $('scanCue').hidden = true;
-    $('scanError').textContent = `Camera unavailable (${e.name}). Tap Upload on any angle or use Gallery tab!`;
+    $('scanError').textContent = `Camera unavailable (${e.name}). Tap More ▾ → Upload Angle or Gallery!`;
   }
 }
 
 function recordAngleClip(slotIdx = state.activeAngleIdx) {
   if (!state.scanStream || !$('scanVideo').videoWidth) {
-    showToast('Camera unavailable — tap Upload to pick a 3–4s video or photo for this angle.');
+    showToast('Camera unavailable — tap Upload Angle in More ▾.');
     return;
   }
-  const ang = SCAN_ANGLES[slotIdx];
+  const angles = getScanAngles();
+  const ang = angles[slotIdx];
   const durSec = state.clipDurationSec || 3;
   const durMs = durSec * 1000;
   const isHi = state.lang === 'hi';
@@ -1469,7 +1656,7 @@ function recordAngleClip(slotIdx = state.activeAngleIdx) {
   $('btnUploadAngle').disabled = true;
   $('btnStopScan').hidden = false;
   $('scanDirArrow').textContent = ang.arrow;
-  $('scanDirText').textContent = `${slotIdx + 1}/5 ${isHi ? ang.hiLabel : ang.label} · ${durSec}s`;
+  $('scanDirText').textContent = `${slotIdx + 1}/${angles.length} ${isHi ? ang.hiLabel : ang.label} · ${durSec}s`;
 
   const subTxt = isHi ? ang.hiTip : ang.enTip;
   const voiceIntro = isHi
@@ -1503,7 +1690,6 @@ function recordAngleClip(slotIdx = state.activeAngleIdx) {
       if (elap < durMs) {
         requestAnimationFrame(tick);
       } else {
-        // Score & keep the sharpest 3 frames (slight boost for settled 2nd half where angle is reached!)
         const scored = [];
         for (const c of candidates) {
           let sharp = 1;
@@ -1516,9 +1702,10 @@ function recordAngleClip(slotIdx = state.activeAngleIdx) {
           } catch {}
           scored.push({ dataUrl: c.dataUrl, sharp });
         }
-        const best = scored.sort((a, b) => b.sharp - a.sharp).slice(0, 3);
+        const best = scored.sort((a, b) => b.sharp - a.sharp).slice(0, ang.id === 'back' || ang.id === 'top' ? 1 : 3);
         const items = best.map((b) => ({
           dataUrl: b.dataUrl,
+          angleId: ang.id,
           hintYaw: ang.hintYaw,
           hintPitch: ang.hintPitch,
           slotLabel: ang.label,
@@ -1531,13 +1718,14 @@ function recordAngleClip(slotIdx = state.activeAngleIdx) {
         stopScanAll();
         const nextIdx = advanceToNextEmptyAngle(slotIdx);
         renderScanSlots();
+        playBeep(980, 95, 0.15);
         if (nextIdx >= 0) {
-          const nxt = SCAN_ANGLES[nextIdx];
-          speakCue(isHi ? `${ang.hiLabel} हो गया! अब ${nxt.hiLabel} रिकॉर्ड करें।` : `${ang.label} saved! Next: ${nxt.label}.`);
+          const nxt = angles[nextIdx];
+          speakCue(isHi ? `${ang.hiLabel} हो गया! अब ${nxt.hiLabel} लें।` : `${ang.label} saved! Next: ${nxt.label}.`);
           showToast(`${ang.label} clip saved! Next: ${nxt.label}`);
         } else {
-          speakCue(isHi ? 'पाँचों एंगल तैयार! अब 3D हेड मॉडल बनाएँ।' : 'All 5 angles ready! Tap Build 3D Head Model.');
-          showToast('All 5/5 angles captured — tap Build 3D Head Model!');
+          speakCue(isHi ? 'सभी एंगल तैयार! अब 3D मॉडल बनाएँ।' : 'All angles ready! Tap Build 3D.');
+          showToast(`All ${angles.length}/${angles.length} angles captured — tap Build 3D!`);
         }
         haptic(16);
       }
@@ -1548,28 +1736,30 @@ function recordAngleClip(slotIdx = state.activeAngleIdx) {
 
 function snapAnglePhoto(slotIdx = state.activeAngleIdx) {
   if (!state.scanStream || !$('scanVideo').videoWidth) {
-    showToast('Camera unavailable — tap Upload instead.');
+    showToast('Camera unavailable — tap Upload Angle in More ▾.');
     return;
   }
-  const ang = SCAN_ANGLES[slotIdx];
+  const angles = getScanAngles();
+  const ang = angles[slotIdx];
   const isHi = state.lang === 'hi';
   const dataUrl = snapVideoFrame($('scanVideo'));
   state.clipSlots[slotIdx] = {
     angleId: ang.id,
     thumbUrl: dataUrl,
-    items: [{ dataUrl, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
+    items: [{ dataUrl, angleId: ang.id, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
   };
   const nextIdx = advanceToNextEmptyAngle(slotIdx);
   renderScanSlots();
   speakCue(nextIdx >= 0
-    ? (isHi ? `${ang.hiLabel} फोटो सेव! अब ${SCAN_ANGLES[nextIdx].hiLabel}।` : `${ang.label} saved! Next: ${SCAN_ANGLES[nextIdx].label}.`)
-    : (isHi ? 'पाँचों एंगल तैयार!' : 'All 5 angles ready!'));
+    ? (isHi ? `${ang.hiLabel} फोटो सेव! अब ${angles[nextIdx].hiLabel}।` : `${ang.label} saved! Next: ${angles[nextIdx].label}.`)
+    : (isHi ? 'सभी एंगल तैयार!' : 'All angles ready!'));
   haptic(14);
 }
 
 async function handleAngleUpload(file, slotIdx = state.activeAngleIdx) {
   if (!file) return;
-  const ang = SCAN_ANGLES[slotIdx];
+  const angles = getScanAngles();
+  const ang = angles[slotIdx];
   const isHi = state.lang === 'hi';
   if (file.type.startsWith('image/')) {
     const dataUrl = await new Promise((res, rej) => {
@@ -1581,7 +1771,7 @@ async function handleAngleUpload(file, slotIdx = state.activeAngleIdx) {
     state.clipSlots[slotIdx] = {
       angleId: ang.id,
       thumbUrl: dataUrl,
-      items: [{ dataUrl, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
+      items: [{ dataUrl, angleId: ang.id, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label }],
     };
     advanceToNextEmptyAngle(slotIdx);
     renderScanSlots();
@@ -1613,17 +1803,17 @@ async function handleAngleUpload(file, slotIdx = state.activeAngleIdx) {
         const sharp = computeFrameSharpness(off) * (0.85 + (i / count) * 0.35);
         candidates.push({ dataUrl: off.toDataURL('image/jpeg', 0.88), sharp });
       }
-      const best = candidates.sort((a, b) => b.sharp - a.sharp).slice(0, 3);
+      const best = candidates.sort((a, b) => b.sharp - a.sharp).slice(0, ang.id === 'back' || ang.id === 'top' ? 1 : 3);
       state.clipSlots[slotIdx] = {
         angleId: ang.id,
         thumbUrl: best[0]?.dataUrl || '',
         items: best.map((b) => ({
-          dataUrl: b.dataUrl, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label,
+          dataUrl: b.dataUrl, angleId: ang.id, hintYaw: ang.hintYaw, hintPitch: ang.hintPitch, slotLabel: ang.label,
         })),
       };
       advanceToNextEmptyAngle(slotIdx);
       renderScanSlots();
-      showToast(isHi ? `${ang.hiLabel} वीडियो से 3 बेस्ट फ्रेम लिए गए!` : `${ang.label} clip added (3 sharpest frames)!`);
+      showToast(isHi ? `${ang.hiLabel} वीडियो से बेस्ट फ्रेम लिए गए!` : `${ang.label} clip added!`);
     } catch {
       showToast(`Could not read ${ang.label} video clip.`);
     } finally {
@@ -1638,7 +1828,7 @@ async function build3DFrom5Clips() {
     if (slot?.items?.length) allItems.push(...slot.items);
   });
   if (!allItems.length) {
-    showToast('Record or upload at least 1 angle first.');
+    showToast('Capture or upload at least 1 angle first.');
     return;
   }
   stopScanAll();
@@ -1649,11 +1839,12 @@ async function build3DFrom5Clips() {
 
 function runTimedScan(durationMs = 10000) {
   if (!state.scanStream || !$('scanVideo').videoWidth) {
-    showToast('Camera unavailable — use Gallery tab or Upload per angle.');
+    showToast('Camera unavailable — use Gallery or Upload Angle.');
     return;
   }
-  const perMs = durationMs / SCAN_ANGLES.length; // Strict equal calm time: 2s/angle (10s) or 3s/angle (15s)
-  const perSec = Math.round(perMs / 1000);
+  const angles = getScanAngles();
+  const perMs = durationMs / angles.length;
+  const perSec = Math.max(1, Math.round(perMs / 1000));
   const isHi = state.lang === 'hi';
 
   $('btnStartScan').disabled = true;
@@ -1662,17 +1853,17 @@ function runTimedScan(durationMs = 10000) {
   renderAutoRoadmap(-1, perSec);
 
   const subTxt = isHi
-    ? `हर एंगल पर ${perSec} सेकंड रुकें: सीधा → बाएँ → दाएँ → ऊपर → नीचे`
-    : `Hold each pose ${perSec}s: Front → Left → Right → Up → Down`;
+    ? `हर एंगल ~${perSec}s: धीरे-धीरे चारों ओर घूम जाएँ`
+    : `Hold each angle ~${perSec}s through all ${angles.length} angles`;
   const voiceIntro = isHi
-    ? `तैयार हो जाएँ। पहले ${perSec} सेकंड सीधा, फिर बाएँ, दाएँ, ऊपर और नीचे। तीन, दो, एक.`
-    : `Get ready. Hold each pose for ${perSec} seconds: front, left, right, up, then down. 3, 2, 1.`;
+    ? `तैयार हो जाएँ। ${angles.length} एंगल स्कैन। तीन, दो, एक.`
+    : `Get ready for ${angles.length}-angle 3D scan. 3, 2, 1.`;
 
   runPrepCountdown(subTxt, voiceIntro, () => {
     $('scanProgress').hidden = false;
     $('scanGuide').classList.add('recording');
     $('scanDirArrow').classList.add('pulse');
-    const count = durationMs >= 14000 ? 20 : 15;
+    const count = Math.max(angles.length * 2, durationMs >= 14000 ? 20 : 16);
     const step = durationMs / (count - 1);
     const items = [];
     const t0 = performance.now();
@@ -1682,24 +1873,26 @@ function runTimedScan(durationMs = 10000) {
     const tick = async () => {
       if (state.scanCancelled) { stopScanAll(); return; }
       const elap = performance.now() - t0;
-      const phaseIdx = Math.min(SCAN_ANGLES.length - 1, Math.floor(elap / perMs));
+      const phaseIdx = Math.min(angles.length - 1, Math.floor(elap / perMs));
       const phaseRem = Math.max(0, ((phaseIdx + 1) * perMs - elap) / 1000);
-      const ang = SCAN_ANGLES[phaseIdx];
+      const ang = angles[phaseIdx];
 
       $('scanProgressBar').style.width = `${Math.min(100, (elap / durationMs) * 100)}%`;
       $('scanDirArrow').textContent = ang.arrow;
-      $('scanDirText').textContent = `${phaseIdx + 1}/5 ${isHi ? ang.hiLabel : ang.label}`;
+      $('scanDirText').textContent = `${phaseIdx + 1}/${angles.length} ${isHi ? ang.hiLabel : ang.label}`;
       $('scanCue').textContent = `${ang.arrow} ${isHi ? ang.hiLabel : ang.label} · Hold ${phaseRem.toFixed(1)}s`;
 
       if (phaseIdx !== lastPhase) {
         lastPhase = phaseIdx;
         renderAutoRoadmap(phaseIdx, perSec);
+        playBeep(820, 65, 0.1);
         speakCue(isHi ? ang.hiVoice : ang.enVoice);
       }
 
       if (elap >= next && items.length < count) {
         items.push({
           dataUrl: snapVideoFrame($('scanVideo')),
+          angleId: ang.id,
           hintYaw: ang.hintYaw,
           hintPitch: ang.hintPitch,
           slotLabel: ang.label,
@@ -1710,7 +1903,7 @@ function runTimedScan(durationMs = 10000) {
       if (elap < durationMs) {
         requestAnimationFrame(tick);
       } else {
-        speakCue(isHi ? 'स्कैन पूरा! अब 3D मॉडल बन रहा है।' : 'Scan complete! Building your 3D head model.');
+        speakCue(isHi ? 'स्कैन पूरा! अब 360° 3D मॉडल बन रहा है।' : 'Scan complete! Building your 360° 3D head.');
         stopScanAll();
         $('scanModal').hidden = true;
         stopStream(state.scanStream); state.scanStream = null;
@@ -2344,8 +2537,31 @@ function bindEvents() {
     $('btnClipDur3').classList.remove('active');
     renderScanSlots();
   });
+  $('btnScanMode8')?.addEventListener('click', () => switchScanMode('full8'));
+  $('btnScanMode5')?.addEventListener('click', () => switchScanMode('quick5'));
+  $('btnFlipScanCam')?.addEventListener('click', flipScanCamera);
+  $('btnToggleScanMore')?.addEventListener('click', () => {
+    const d = $('scanMoreDrawer');
+    if (!d) return;
+    const open = d.hidden;
+    d.hidden = !open;
+    $('btnToggleScanMore').setAttribute('aria-expanded', String(open));
+    $('btnToggleScanMore').textContent = open ? 'Less ▴' : 'More ▾';
+  });
   $('btnRecordAngle').addEventListener('click', () => recordAngleClip(state.activeAngleIdx));
-  $('btnSnapAngle').addEventListener('click', () => snapAnglePhoto(state.activeAngleIdx));
+  $('btnSnapAngle').addEventListener('click', () => {
+    const ang = getScanAngles()[state.activeAngleIdx];
+    if (ang?.needsTimer) timerSnapAngle(state.activeAngleIdx);
+    else snapAnglePhoto(state.activeAngleIdx);
+  });
+  $('btnTimerAngle')?.addEventListener('click', () => timerSnapAngle(state.activeAngleIdx));
+  $('btnClearScanSlots')?.addEventListener('click', () => {
+    stopScanAll();
+    state.clipSlots = new Array(getScanAngles().length).fill(null);
+    state.activeAngleIdx = 0;
+    renderScanSlots();
+    showToast('Scan slots cleared.');
+  });
   $('btnUploadAngle').addEventListener('click', () => $('angleUploadInput').click());
   $('angleUploadInput').addEventListener('change', (e) => {
     if (e.target.files?.[0]) handleAngleUpload(e.target.files[0], state.activeAngleIdx);
