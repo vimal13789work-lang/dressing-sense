@@ -145,7 +145,8 @@ export function sampleCleanSkinTone(frame) {
   const img = frame?.image;
   const lm = frame?.analysis?.landmarks;
   if (!img || !lm || lm.length < 468) {
-    return { skinHex: frame?.analysis?.skinHex || '#be8d6c', sideHex: '#aa7c5d' };
+    const fb = frame?.analysis?.skinHex || '#be8d6c';
+    return { skinHex: fb, sideHex: fb, leftHex: fb, rightHex: fb };
   }
   try {
     const iw = img.naturalWidth || img.width || 640;
@@ -156,59 +157,71 @@ export function sampleCleanSkinTone(frame) {
     const ctx = c.getContext('2d');
     ctx.drawImage(img, 0, 0, 256, 256);
 
-    const samplePt = (idx, radius = 6) => {
-      const px = Math.round(clamp(lm[idx].x, 0.04, 0.96) * 256);
-      const py = Math.round(clamp(lm[idx].y, 0.04, 0.96) * 256);
+    const medianRGB = (pts) => {
+      if (!pts.length) return null;
+      const pick = (ch) => {
+        const arr = pts.map((p) => p[ch]).sort((a, b) => a - b);
+        return arr[Math.floor(arr.length / 2)];
+      };
+      return [pick(0), pick(1), pick(2)];
+    };
+
+    const samplePtPixels = (idx, radius = 7) => {
+      const p = lm[idx];
+      if (!p) return [];
+      const px = Math.round(clamp(p.x, 0.04, 0.96) * 256);
+      const py = Math.round(clamp(p.y, 0.04, 0.96) * 256);
       const x0 = Math.max(0, px - radius), y0 = Math.max(0, py - radius);
       const w = Math.min(256 - x0, radius * 2), h = Math.min(256 - y0, radius * 2);
       const data = ctx.getImageData(x0, y0, w, h).data;
-      let r = 0, g = 0, b = 0, cnt = 0;
+      const pts = [];
       for (let i = 0; i < data.length; i += 4) {
         const rr = data[i], gg = data[i + 1], bb = data[i + 2];
         const lum = rr * 0.299 + gg * 0.587 + bb * 0.114;
-        if (lum < 32 || lum > 238) continue;
-        // Skip extreme non-skin pixels (hair/shadows/glare)
-        if (rr < gg * 0.85) continue;
-        r += rr; g += gg; b += bb; cnt++;
+        if (lum < 36 || lum > 235) continue;
+        // Skip extreme non-skin pixels (hair/shadows/glare/greenish casts)
+        if (rr < gg * 0.88 || rr < bb * 0.95) continue;
+        pts.push([rr, gg, bb]);
       }
-      return cnt >= 4 ? [r / cnt, g / cnt, b / cnt] : null;
+      return pts;
     };
 
-    // Sample neutral inner cheeks + mid-forehead
-    const samples = [
-      samplePt(117, 6), // left cheek
-      samplePt(346, 6), // right cheek
-      samplePt(151, 5), // forehead center
-      samplePt(50, 5),  // left mid-cheek
-      samplePt(280, 5), // right mid-cheek
-    ].filter(Boolean);
+    // Sample BOTH cheeks independently using robust median RGB (ignores glare, pores & shadows!)
+    const leftPixels = [
+      ...samplePtPixels(117, 7), // left upper cheek
+      ...samplePtPixels(50, 7),  // left mid cheek
+      ...samplePtPixels(118, 6), // left inner cheek
+    ];
+    const rightPixels = [
+      ...samplePtPixels(346, 7), // right upper cheek
+      ...samplePtPixels(280, 7), // right mid cheek
+      ...samplePtPixels(347, 6), // right inner cheek
+    ];
 
-    // Sample lower jaw / outer cheek border tone for seamless face-to-bust transition
-    const borderSamples = [
-      samplePt(172, 5), // left jaw
-      samplePt(397, 5), // right jaw
-      samplePt(132, 5), // left lower cheek
-      samplePt(361, 5), // right lower cheek
-      samplePt(175, 5), // chin edge
-    ].filter(Boolean);
+    const leftRGB = leftPixels.length >= 6 ? medianRGB(leftPixels) : null;
+    const rightRGB = rightPixels.length >= 6 ? medianRGB(rightPixels) : null;
 
-    if (!samples.length) {
+    let combinedRGB = null;
+    if (leftRGB && rightRGB) {
+      // Combine both cheeks equally into ONE clean unified skin tone
+      combinedRGB = [0, 1, 2].map((ch) => (leftRGB[ch] + rightRGB[ch]) * 0.5);
+    } else if (leftRGB) {
+      combinedRGB = leftRGB;
+    } else if (rightRGB) {
+      combinedRGB = rightRGB;
+    } else {
       const fallback = frame.analysis.skinHex || '#be8d6c';
-      return { skinHex: fallback, sideHex: shiftHex(fallback, -8) };
+      return { skinHex: fallback, sideHex: fallback, leftHex: fallback, rightHex: fallback };
     }
-    const avg = [0, 1, 2].map((ch) => samples.reduce((s, p) => s + p[ch], 0) / samples.length);
-    const skinHex = rgbToHex(avg[0], avg[1], avg[2]);
-    let sideRGB = [avg[0] * 0.94, avg[1] * 0.92, avg[2] * 0.90];
-    if (borderSamples.length >= 2) {
-      const bAvg = [0, 1, 2].map((ch) => borderSamples.reduce((s, p) => s + p[ch], 0) / borderSamples.length);
-      // Mix 65% mid-face + 35% jaw border so shadows/beards never drag bust color too dark
-      sideRGB = [0, 1, 2].map((ch) => avg[ch] * 0.65 + bAvg[ch] * 0.35);
-    }
-    const sideHex = rgbToHex(sideRGB[0], sideRGB[1], sideRGB[2]);
-    return { skinHex, sideHex, aspect: iw / Math.max(1, ih) };
+
+    const skinHex = rgbToHex(combinedRGB[0], combinedRGB[1], combinedRGB[2]);
+    const leftHex = leftRGB ? rgbToHex(leftRGB[0], leftRGB[1], leftRGB[2]) : skinHex;
+    const rightHex = rightRGB ? rgbToHex(rightRGB[0], rightRGB[1], rightRGB[2]) : skinHex;
+    // Return exact SAME unified cheek color for sideHex/bust/neck/ears (zero seam mismatch!)
+    return { skinHex, sideHex: skinHex, leftHex, rightHex, aspect: iw / Math.max(1, ih) };
   } catch {
     const fallback = frame?.analysis?.skinHex || '#be8d6c';
-    return { skinHex: fallback, sideHex: shiftHex(fallback, -10) };
+    return { skinHex: fallback, sideHex: fallback, leftHex: fallback, rightHex: fallback };
   }
 }
 
@@ -390,6 +403,90 @@ export function bakePartByPartCanonicalFace(classifiedFrames, canonUVs, skinHex 
     stampPartTris(picks.sidePos, sideTris, 0.62);
   }
 
+  // Layer 3b: Uniform combined-cheek skin tone pass across forehead, cheeks, temples,
+  // jawline & chin — strictly protects eyes, eyebrows, lips, nose structure, & dark facial hair!
+  try {
+    const tRGB = hexToRgb(skinHex);
+    const tLum = Math.max(24, tRGB[0] * 0.299 + tRGB[1] * 0.587 + tRGB[2] * 0.114);
+    const protC = document.createElement('canvas');
+    protC.width = size;
+    protC.height = size;
+    const pctx = protC.getContext('2d');
+    pctx.fillStyle = '#fff'; // white = harmonize to combined cheek skin tone
+    pctx.fillRect(0, 0, size, size);
+
+    const drawProtLoop = (loop, fill, blurPx = 10, expand = 1.0) => {
+      if (!loop?.length) return;
+      let cx = 0, cy = 0;
+      for (const li of loop) {
+        cx += canonUVs[li * 2] * size;
+        cy += canonUVs[li * 2 + 1] * size;
+      }
+      cx /= loop.length; cy /= loop.length;
+      pctx.save();
+      pctx.fillStyle = fill;
+      pctx.filter = `blur(${blurPx}px)`;
+      pctx.beginPath();
+      loop.forEach((li, k) => {
+        const vx = cx + (canonUVs[li * 2] * size - cx) * expand;
+        const vy = cy + (canonUVs[li * 2 + 1] * size - cy) * expand;
+        if (k === 0) pctx.moveTo(vx, vy);
+        else pctx.lineTo(vx, vy);
+      });
+      pctx.closePath();
+      pctx.fill();
+      pctx.restore();
+    };
+
+    const EYE_SOCK_L = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7];
+    const EYE_SOCK_R = [362, 398, 384, 385, 386, 387, 388, 466, 263, 249, 390, 373, 374, 380, 381, 382];
+    const BROW_L = [70, 63, 105, 66, 107, 55, 65, 52, 53, 46];
+    const BROW_R = [300, 293, 334, 296, 336, 285, 295, 282, 283, 276];
+    const OUTER_LIPS = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146];
+    const NOSE_BRIDGE = [168, 193, 122, 196, 3, 51, 45, 44, 1, 274, 275, 281, 248, 419, 351, 417];
+    const NOSTRILS = [48, 115, 220, 45, 4, 275, 440, 344, 278, 327, 2, 98];
+
+    // Keep nose bridge gently blended (preserves 3D shape) & nostrils crisp
+    drawProtLoop(NOSE_BRIDGE, '#888', 14, 1.05);
+    drawProtLoop(NOSTRILS, '#2e2e2e', 10, 1.12);
+    // Fully protect real eyes, eyebrows & lips from color flattening
+    drawProtLoop(EYE_SOCK_L, '#000', 11, 1.25);
+    drawProtLoop(EYE_SOCK_R, '#000', 11, 1.25);
+    drawProtLoop(BROW_L, '#000', 9, 1.22);
+    drawProtLoop(BROW_R, '#000', 9, 1.22);
+    drawProtLoop(OUTER_LIPS, '#000', 9, 1.18);
+
+    const imgData = ctx.getImageData(0, 0, size, size);
+    const maskData = pctx.getImageData(0, 0, size, size).data;
+    const d = imgData.data;
+
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 8) continue;
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const skinUnify = maskData[i] / 255; // 1 = unify to cheek skinHex, 0 = keep feature
+      if (skinUnify <= 0.02) continue;
+
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      // Preserve dark beard / mustache / lashes / deep hair shadows naturally
+      const darkThreshold = tLum * 0.48;
+      const darkKeep = lum < darkThreshold ? clamp((darkThreshold - lum) / (tLum * 0.24), 0, 0.85) : 0;
+      const w = skinUnify * (1 - darkKeep * 0.65) * 0.96;
+      if (w <= 0.01) continue;
+
+      // Keep subtle 12% micro-relief so face stays 3D while matching bust cheek skin identically!
+      const newLum = tLum + (lum - tLum) * 0.12;
+      const mult = clamp(newLum / tLum, 0.78, 1.12);
+      const tr = tRGB[0] * mult;
+      const tg = tRGB[1] * mult;
+      const tb = tRGB[2] * mult;
+
+      d[i] = Math.round(r + (tr - r) * w);
+      d[i + 1] = Math.round(g + (tg - g) * w);
+      d[i + 2] = Math.round(b + (tb - b) * w);
+    }
+    ctx.putImageData(imgData, 0, 0);
+  } catch {}
+
   // Layer 4: Smoothly alpha-feather outer FACE_OVAL so the 3D face melts seamlessly
   // directly into the underlying skin-toned 3D bust with zero hard jaw/cheek edge!
   if (FACE_OVAL?.length >= 12) {
@@ -398,13 +495,13 @@ export function bakePartByPartCanonicalFace(classifiedFrames, canonUVs, skinHex 
     mask.height = size;
     const mctx = mask.getContext('2d');
     mctx.fillStyle = '#000';
-    mctx.filter = 'blur(36px)';
+    mctx.filter = 'blur(48px)';
     mctx.beginPath();
     FACE_OVAL.forEach((idx, k) => {
       const vx = canonUVs[idx * 2] * size;
       const vy = canonUVs[idx * 2 + 1] * size;
-      const ox = size * 0.5 + (vx - size * 0.5) * 0.90;
-      const oy = size * 0.52 + (vy - size * 0.52) * 0.93;
+      const ox = size * 0.5 + (vx - size * 0.5) * 0.86;
+      const oy = size * 0.52 + (vy - size * 0.52) * 0.89;
       if (k === 0) mctx.moveTo(ox, oy);
       else mctx.lineTo(ox, oy);
     });
@@ -417,13 +514,13 @@ export function bakePartByPartCanonicalFace(classifiedFrames, canonUVs, skinHex 
     core.height = size;
     const cctx = core.getContext('2d');
     cctx.fillStyle = '#000';
-    cctx.filter = 'blur(18px)';
+    cctx.filter = 'blur(30px)';
     cctx.beginPath();
     FACE_OVAL.forEach((idx, k) => {
       const vx = canonUVs[idx * 2] * size;
       const vy = canonUVs[idx * 2 + 1] * size;
-      const ox = size * 0.5 + (vx - size * 0.5) * 0.78;
-      const oy = size * 0.52 + (vy - size * 0.52) * 0.80;
+      const ox = size * 0.5 + (vx - size * 0.5) * 0.66;
+      const oy = size * 0.52 + (vy - size * 0.52) * 0.70;
       if (k === 0) cctx.moveTo(ox, oy);
       else cctx.lineTo(ox, oy);
     });

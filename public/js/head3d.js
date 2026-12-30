@@ -199,7 +199,7 @@ export class OfflineHead3D {
       this.leftEarBuffers = buildSculptedEarMesh(gl, defaultMorph, -1);
       this.rightEarBuffers = buildSculptedEarMesh(gl, defaultMorph, 1);
       this.hairInnerBuffers = buildStandardHairShell(gl, defaultMorph, 1.045);
-      this.hairBuffers = buildStandardHairShell(gl, defaultMorph, 1.072);
+      this.hairBuffers = buildStandardHairShell(gl, defaultMorph, 1.09);
       this.gridBuffers = buildCADFloorGrid(gl, -1.62, 2.5, 10);
       this.glReady = true;
     } catch (err) {
@@ -339,12 +339,12 @@ export class OfflineHead3D {
     const backFrame = rawBack && validateOptionalHairPhoto(rawBack) ? rawBack : null;
     const topFrame = rawTop && validateOptionalHairPhoto(rawTop) ? rawTop : null;
 
-    // 1. Sample clean unified skin tone from landmark cheeks/forehead
+    // 1. Sample clean unified skin tone from BOTH cheeks (combined Left+Right median)
     const cleanSkin = primaryEntry
       ? sampleCleanSkinTone(primary)
       : { skinHex: sampleFaceEdgeColors(primary.image, primary.analysis).midHex || analysis.skinHex || '#be8d6c', sideHex: null };
     const skinHex = cleanSkin.skinHex || analysis.skinHex || '#be8d6c';
-    const sideSkinHex = cleanSkin.sideHex || shadeHex(skinHex, -8);
+    const sideSkinHex = skinHex;
 
     // 2. Estimate natural hair color & wrap automatically (reuse cache during live updates to save mobile CPU!)
     const useCachedHair = Boolean(opts?.skipHairSeg && this._cachedHairProfile);
@@ -360,19 +360,17 @@ export class OfflineHead3D {
       || (topFrame && sampleAverageHex(topFrame.image, 0.25, 0.75))
       || hairProfile.hairHex;
 
-    // 3. Build clean 1024×512 equirectangular bust atlas (skin base + estimated hair wrap ONLY —
-    //    NEVER blindly stamp unaligned front/side face photos across the bust!)
+    // 3. Build clean 1024×512 equirectangular bust atlas (uniform combined-cheek skin tone
+    //    across the entire head, temples, ears & neck — zero blotch or cheek-to-bust seam!)
     const aw = 1024, ah = 512;
     const atlas = document.createElement('canvas');
     atlas.width = aw; atlas.height = ah;
     const ctx = atlas.getContext('2d');
 
     const baseG = ctx.createLinearGradient(0, 0, 0, ah);
-    baseG.addColorStop(0.00, shadeHex(sideSkinHex, -2));
-    baseG.addColorStop(0.32, sideSkinHex);
-    baseG.addColorStop(0.56, sideSkinHex);
-    baseG.addColorStop(0.75, shadeHex(sideSkinHex, -10));
-    baseG.addColorStop(0.84, shadeHex(sideSkinHex, -20));
+    baseG.addColorStop(0.00, sideSkinHex);
+    baseG.addColorStop(0.75, sideSkinHex);
+    baseG.addColorStop(0.84, shadeHex(sideSkinHex, -10));
     // Matte studio mannequin pedestal collar on shoulders
     baseG.addColorStop(0.89, '#312c29');
     baseG.addColorStop(1.00, '#221e1c');
@@ -481,7 +479,7 @@ export class OfflineHead3D {
       this.leftEarBuffers = buildSculptedEarMesh(this.gl, this.cadMorph, -1);
       this.rightEarBuffers = buildSculptedEarMesh(this.gl, this.cadMorph, 1);
       this.hairInnerBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.045);
-      this.hairBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.072);
+      this.hairBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.09);
 
       // Extract & strictly verify ears (falls back cleanly to sculpted skin-tone ear if unverified!)
       const earTextures = buildVerifiedEarTextures(classified, skinHex);
@@ -565,64 +563,116 @@ export class OfflineHead3D {
     return this.atlasInfo;
   }
 
-  syncHairTexture(hairCanvas, styleId, hairHexFallback, meta = null) {
+  syncHairTexture(hairCanvas, styleId, hairHexFallback, meta = null, colorKey = '') {
     if (!this.glReady || !this.gl || !hairCanvas) return;
-    const key = `${styleId}|${hairCanvas.width}x${hairCanvas.height}|${hairHexFallback}`;
+    const key = `${styleId}|${hairCanvas.width}x${hairCanvas.height}|${hairHexFallback}|${colorKey}`;
+    if (this.hairTexKey === key) return;
+
+    // Sample dominant rich hair color directly from the chosen hairstyle PNG so the
+    // 360° back/sides/top/nape hair ALWAYS matches the front hairstyle color & tint!
+    let bg = hairHexFallback || '#221c18';
+    try {
+      const sc = document.createElement('canvas');
+      sc.width = 48; sc.height = 48;
+      const sctx = sc.getContext('2d');
+      sctx.drawImage(hairCanvas, 0, 0, 48, 48);
+      const sd = sctx.getImageData(0, 0, 48, 48).data;
+      let r = 0, g = 0, b = 0, cnt = 0;
+      for (let i = 0; i < sd.length; i += 4) {
+        if (sd[i + 3] < 160) continue;
+        const rr = sd[i], gg = sd[i + 1], bb = sd[i + 2];
+        const lum = rr * 0.299 + gg * 0.587 + bb * 0.114;
+        if (lum < 10 || lum > 205) continue;
+        r += rr; g += gg; b += bb; cnt++;
+      }
+      if (cnt >= 16) {
+        const toHex = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+        bg = `#${toHex(r / cnt)}${toHex(g / cnt)}${toHex(b / cnt)}`;
+      }
+    } catch {}
+
     const shell = document.createElement('canvas');
     shell.width = 1024;
     shell.height = 512;
     const ctx = shell.getContext('2d');
     ctx.clearRect(0, 0, shell.width, shell.height);
 
-    // 1. Draw the actual styled hair PNG cleanly across the extended cascading shell (v = 0.0..0.96)
+    // 1. Scale the actual styled hair PNG to match the FULL 3D head width (temples + ears!)
+    //    Equirectangular face opening (±73° around center) spans u = 0.298..0.702 => 0.405.
     const m = meta || { hairlineY: 0.40, innerWidth: 0.65, innerCenterX: 0.50 };
-    const faceOpeningW = shell.width * 0.252;
-    const destW = Math.round(faceOpeningW / Math.max(m.innerWidth, 0.36));
-    const destH = Math.round(destW * (hairCanvas.height / Math.max(1, hairCanvas.width)));
-    const targetHairlineY = shell.height * 0.258;
+    const isShortHair = m.hairlineY >= 0.32;
+    const faceOpeningW = shell.width * 0.405;
+    const rawDestW = faceOpeningW / Math.max(m.innerWidth, 0.36);
+    const destW = Math.round(Math.min(shell.width * 1.02, rawDestW));
+    const aspectH = hairCanvas.height / Math.max(1, hairCanvas.width);
+    const destH = Math.round(destW * aspectH * (isShortHair ? 0.66 : 1.0));
+    const targetHairlineY = shell.height * (isShortHair ? 0.29 : 0.285);
     const dx = Math.round(shell.width * 0.5 - m.innerCenterX * destW);
     const dy = Math.round(targetHairlineY - m.hairlineY * destH);
     ctx.drawImage(hairCanvas, dx, dy, destW, destH);
+    // Seamlessly mirror-wrap overhang for very wide cascading hairstyles across u=0 / u=1
+    if (dx < 0) ctx.drawImage(hairCanvas, dx + shell.width, dy, destW, destH);
+    if (dx + destW > shell.width) ctx.drawImage(hairCanvas, dx - shell.width, dy, destW, destH);
 
-    // 2. Behind the styled hair ONLY (destination-over), smoothly fill the entire rear/top cranium
-    //    (from apex y=0 down behind ears to nape) with zero hard horizontal corner cuts!
-    const bg = hairHexFallback || '#221c18';
+    // Prevent short-hair sideburns from stretching below the chin onto the flared shoulder hem
+    if (isShortHair) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-in';
+      const fadeG = ctx.createLinearGradient(0, shell.height * 0.54, 0, shell.height * 0.66);
+      fadeG.addColorStop(0.0, 'rgba(0,0,0,1)');
+      fadeG.addColorStop(1.0, 'rgba(0,0,0,0)');
+      ctx.fillStyle = fadeG;
+      ctx.fillRect(0, 0, shell.width, shell.height);
+      ctx.restore();
+    }
+
+    // 2. Behind the styled front hair ONLY (destination-over), smoothly fill the ENTIRE
+    //    360° cranium (crown dome top, left & right sides behind ears, back occiput & nape!)
+    //    with zero seam across u=0/1 and solid temple coverage behind the hairline.
     ctx.save();
     ctx.globalCompositeOperation = 'destination-over';
-    ctx.fillStyle = bg;
-    ctx.filter = 'blur(8px)';
+    const crownGrad = ctx.createLinearGradient(0, 0, 0, shell.height * 0.72);
+    crownGrad.addColorStop(0.00, shadeHex(bg, 6));
+    crownGrad.addColorStop(0.32, bg);
+    crownGrad.addColorStop(0.70, shadeHex(bg, -8));
+    crownGrad.addColorStop(1.00, shadeHex(bg, -16));
+    ctx.fillStyle = crownGrad;
+    ctx.filter = 'blur(3px)';
     ctx.beginPath();
     ctx.moveTo(-48, -16);
     ctx.lineTo(shell.width + 48, -16);
-    ctx.lineTo(shell.width + 48, shell.height * 0.68);
-    ctx.lineTo(shell.width, shell.height * 0.68);
-    ctx.quadraticCurveTo(shell.width * 0.84, shell.height * 0.69, shell.width * 0.77, shell.height * 0.52);
-    ctx.quadraticCurveTo(shell.width * 0.72, shell.height * 0.24, shell.width * 0.50, shell.height * 0.22);
-    ctx.quadraticCurveTo(shell.width * 0.28, shell.height * 0.24, shell.width * 0.23, shell.height * 0.52);
-    ctx.quadraticCurveTo(shell.width * 0.16, shell.height * 0.69, 0, shell.height * 0.68);
-    ctx.lineTo(-48, shell.height * 0.68);
+    ctx.lineTo(shell.width + 48, shell.height * 0.70);
+    ctx.lineTo(shell.width, shell.height * 0.70);
+    ctx.quadraticCurveTo(shell.width * 0.86, shell.height * 0.71, shell.width * 0.76, shell.height * 0.56);
+    ctx.quadraticCurveTo(shell.width * 0.71, shell.height * 0.30, shell.width * 0.50, shell.height * 0.255);
+    ctx.quadraticCurveTo(shell.width * 0.29, shell.height * 0.30, shell.width * 0.24, shell.height * 0.56);
+    ctx.quadraticCurveTo(shell.width * 0.14, shell.height * 0.71, 0, shell.height * 0.70);
+    ctx.lineTo(-48, shell.height * 0.70);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // 3. Strictly 2π-periodic rear strand highlights blended behind the styled front (zero 180° seam!)
+    // 3. Strictly 2π-periodic multi-tone strand texture across top, sides, back & nape
+    //    (blended strictly on existing alpha so the face stays completely open!)
     ctx.save();
     ctx.globalCompositeOperation = 'source-atop';
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    ctx.lineWidth = 1.6;
-    const nStrands = 160;
+    const nStrands = 220;
     for (let i = 0; i < nStrands; i++) {
       const u = i / nStrands;
       const sx = u * shell.width;
-      if (sx > shell.width * 0.28 && sx < shell.width * 0.72) continue;
+      const isFront = sx > shell.width * 0.30 && sx < shell.width * 0.70;
       const t = u * Math.PI * 2;
       const dx1 = Math.sin(t * 4) * 5;
       const dx2 = Math.cos(t * 6) * 4;
+      const yEnd = isFront ? shell.height * 0.24 : shell.height * 0.71;
+      const isLight = i % 3 === 0;
+      ctx.strokeStyle = isLight ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.14)';
+      ctx.lineWidth = isLight ? 1.5 : 2.1;
       for (const shift of [-shell.width, 0, shell.width]) {
         if (sx + shift < -12 || sx + shift > shell.width + 12) continue;
         ctx.beginPath();
-        ctx.moveTo(sx + shift, 8);
-        ctx.quadraticCurveTo(sx + shift + dx1, shell.height * 0.36, sx + shift + dx2, shell.height * 0.66);
+        ctx.moveTo(sx + shift, 4);
+        ctx.quadraticCurveTo(sx + shift + dx1, (yEnd + 4) * 0.52, sx + shift + dx2, yEnd);
         ctx.stroke();
       }
     }
@@ -750,7 +800,7 @@ export class OfflineHead3D {
 
     const useClay = this.viewMode === 'clay' || this.viewMode === 'wire';
     const rig = LIGHTING_RIGS.find((r) => r.id === this.lightRigId) || LIGHTING_RIGS[0];
-    const baseTint = useClay ? [1.0, 1.0, 1.0] : (this.faceProps?.keyTint || [1.0, 1.0, 1.0]);
+    const baseTint = [1.0, 1.0, 1.0];
 
     // 1. Draw the Standard Anatomical Head Bust (shoulders + neck + chin shelf + occiput + ears!)
     gl.useProgram(this.program);
@@ -798,23 +848,26 @@ export class OfflineHead3D {
 
     // 2. Stage 2 ONLY: Dual-layer 3D hair shell tailored snugly to the standard cranium!
     if (showHair && hairCanvas && this.viewMode !== 'clay') {
+      const a = state.adjust || {};
+      const colorKey = `${a.shadeId || ''}|${a.customHex || ''}|${a.tintStrength || 0}|${a.ombreEnabled ? 1 : 0}|${a.tipHex || ''}|${a.hairBrightness || 100}|${a.hairSaturation || 100}|${a.hueShift || 0}`;
       this.syncHairTexture(
         hairCanvas,
         state.selectedStyleId,
         analysis.naturalHairHex || '#201a16',
-        state.overlayMeta[state.selectedStyleId]
+        state.overlayMeta[state.selectedStyleId],
+        colorKey
       );
-      const userOp = (state.adjust.opacity || 97) / 100;
-      const s = 1.0 + ((state.adjust.scale || 100) - 100) * 0.002;
-      const sy = ((state.adjust.offsetY || 0) / 1152) * -0.35;
+      const userOp = (a.opacity || 97) / 100;
+      const s = Math.max(0.82, Math.min(1.30, 1.0 + ((a.scale || 100) - 100) * 0.005));
+      const sy = ((a.offsetY || 0) / 1152) * -0.35;
       const hairMVP = mat4Mul(mvp, mat4Mul(mat4Translate(0, sy, 0.01), mat4Scale(s, s, s)));
       gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMVP'), false, hairMVP);
       gl.uniform1f(gl.getUniformLocation(this.program, 'uUseClay'), 0.0);
       gl.uniform1f(gl.getUniformLocation(this.program, 'uIsHair'), 1.0);
       gl.bindTexture(gl.TEXTURE_2D, this.hairTex);
 
-      gl.uniform1f(gl.getUniformLocation(this.program, 'uOpacity'), userOp * 0.85);
-      gl.uniform1f(gl.getUniformLocation(this.program, 'uShadeMul'), 0.72);
+      gl.uniform1f(gl.getUniformLocation(this.program, 'uOpacity'), userOp * 0.90);
+      gl.uniform1f(gl.getUniformLocation(this.program, 'uShadeMul'), 0.78);
       bindGeometry(gl, this.program, this.hairInnerBuffers);
       gl.drawElements(gl.TRIANGLES, this.hairInnerBuffers.count, gl.UNSIGNED_SHORT, 0);
 

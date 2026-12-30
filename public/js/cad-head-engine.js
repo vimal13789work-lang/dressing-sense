@@ -350,12 +350,12 @@ export function buildStandardHeadBust(gl, morph, segLon = 48, includeEars = fals
       let z = zc + cosT * rz;
 
       // Smoothly recess the front face pocket when real canonical 468-vertex face sits on top
-      // (eliminates any bust nose/cheek poke-through while keeping clean chin shelf!)
-      if (zone === 2 && cosT > 0.30) {
+      // (eliminates bust cheek/jaw poke-through at front & 3/4 angles while keeping clean chin shelf!)
+      if (zone === 2 && cosT > 0.12) {
         if (Math.abs(rawY + 0.44) < 0.15) {
-          x *= 1.0 + Math.pow(Math.abs(sinT), 2) * 0.03;
+          x *= 1.0 + Math.pow(Math.abs(sinT), 2) * 0.02;
         }
-        const recess = Math.pow((cosT - 0.30) / 0.70, 1.4) * 0.12;
+        const recess = Math.pow((cosT - 0.12) / 0.88, 1.25) * 0.22;
         z -= recess;
       }
 
@@ -510,46 +510,69 @@ function appendSculptedEar(pos, norm, uv, idx, wireArr, side, ex, ey, ez) {
  * Builds the Stage 2 3D Hair Shell mesh closely tailored to the standard lofted cranium
  * (covers hairline, temples, crown, parietal sides, and occipital back down to nape!).
  */
-export function buildStandardHairShell(gl, morph, radiusMul = 1.035, segLon = 48) {
+export function buildStandardHairShell(gl, morph, radiusMul = 1.065, segLon = 48) {
   const wm = morph?.widthMul || 1.0;
   const hm = morph?.heightMul || 1.0;
   const dm = morph?.depthMul || 1.0;
   const fm = morph?.foreheadScale || 1.0;
 
-  // Tailored directly to the cranium rings of buildStandardHeadBust and gently flared
-  // below chin level so long hairstyles (Butterfly Layers / Soft Waves) cascade naturally!
-  const rings = [
-    [-1.12, 0.88 * wm, 0.72 * dm, 0.68 * dm, -0.14, 0.96], // shoulder-drape hem (long hair)
-    [-0.82, 0.74 * wm, 0.70 * dm, 0.65 * dm, -0.10, 0.84], // neck / lower cascade
-    [-0.50, 0.67 * wm, 0.69 * dm, 0.64 * dm, -0.06, 0.72], // chin / jaw / nape rim
-    [-0.20, 0.75 * wm, 0.78 * dm, 0.76 * dm, -0.08, 0.60], // mid sideburn / back hair
-    [ 0.12, 0.80 * wm, 0.80 * dm, 0.85 * dm, -0.10, 0.50], // temple / ear arch
-    [ 0.44, 0.81 * wm * fm, 0.77 * dm, 0.91 * dm, -0.12, 0.39], // brow/hairline band
-    [ 0.75, 0.78 * wm * fm, 0.71 * dm, 0.92 * dm, -0.14, 0.28], // upper hairline
-    [ 1.04, 0.69 * wm, 0.60 * dm, 0.82 * dm, -0.15, 0.17], // crown dome
-    [ 1.27, 0.49 * wm, 0.42 * dm, 0.60 * dm, -0.16, 0.08], // top dome
-    [ 1.40, 0.22 * wm, 0.18 * dm, 0.26 * dm, -0.16, 0.02], // apex ring
-    [ 1.44, 0.01, 0.01, 0.01, -0.16, 0.00], // apex
+  // Tailored outside the cranium rings of buildStandardHeadBust with realistic hair
+  // volume all 360° around (crown dome, temples, parietal sides, occiput back, & nape)
+  // plus flared lower rings for long cascading hairstyles!
+  const controlRings = [
+    [-1.16, 0.90 * wm, 0.74 * dm, 0.74 * dm, -0.14, 0.96], // shoulder-drape hem (long hair)
+    [-0.84, 0.78 * wm, 0.72 * dm, 0.71 * dm, -0.10, 0.84], // neck / lower cascade
+    [-0.56, 0.67 * wm, 0.69 * dm, 0.67 * dm, -0.07, 0.72], // chin / jaw / nape bottom rim
+    [-0.22, 0.77 * wm, 0.78 * dm, 0.78 * dm, -0.08, 0.60], // mid sideburn / lower back hair
+    [ 0.12, 0.82 * wm, 0.80 * dm, 0.88 * dm, -0.10, 0.50], // temple / ear arch / back hair
+    [ 0.44, 0.84 * wm * fm, 0.78 * dm, 0.94 * dm, -0.12, 0.39], // brow / hairline band
+    [ 0.76, 0.82 * wm * fm, 0.74 * dm, 0.96 * dm, -0.14, 0.28], // upper hairline / crown base
+    [ 1.07, 0.73 * wm, 0.64 * dm, 0.87 * dm, -0.15, 0.17], // full crown dome
+    [ 1.31, 0.53 * wm, 0.46 * dm, 0.65 * dm, -0.16, 0.08], // top dome
+    [ 1.44, 0.25 * wm, 0.21 * dm, 0.30 * dm, -0.16, 0.02], // apex ring
+    [ 1.49, 0.01, 0.01, 0.01, -0.16, 0.00], // crown apex
   ];
+
+  // Subdivide each vertical span smoothly so the crown/side/back silhouette is silky-round!
+  const rings = [];
+  for (let i = 0; i < controlRings.length - 1; i++) {
+    const a = controlRings[i];
+    const b = controlRings[i + 1];
+    rings.push(a);
+    const mid = a.map((val, k) => {
+      const m = (val + b[k]) * 0.5;
+      // Gentle outward dome curvature on upper crown/back (indices 1..3)
+      if (i >= 4 && (k === 1 || k === 2 || k === 3)) return m * 1.03;
+      return m;
+    });
+    rings.push(mid);
+  }
+  rings.push(controlRings[controlRings.length - 1]);
 
   const pos = [];
   const uv = [];
   const norm = [];
   const idx = [];
   const wireArr = [];
+  const centerY = 0.24;
   for (let r = 0; r < rings.length; r++) {
     const [rawY, rx, rzF, rzB, zc, v] = rings[r];
-    const y = rawY * (rawY >= -0.4 ? (0.94 + (hm - 1.0) * 0.65) : 1.0);
+    const baseY = rawY * (rawY >= -0.4 ? (0.95 + (hm - 1.0) * 0.65) : 1.0);
+    // Lift crown smoothly upward with radiusMul while keeping nape anchored snugly near neck
+    const yScale = rawY >= 0.0 ? (1.0 + (radiusMul - 1.0) * 0.85) : 1.0;
+    const y = rawY >= 0.0 ? centerY + (baseY - centerY) * yScale : baseY;
     for (let s = 0; s <= segLon; s++) {
       const u = s / segLon;
       const theta = (u - 0.5) * Math.PI * 2;
       const sinT = Math.sin(theta), cosT = Math.cos(theta);
       const rz = cosT >= 0 ? rzF : rzB;
-      // Add subtle forward lift at front hairline (cosT > 0) so bangs clear forehead cleanly
-      const frontLift = cosT > 0.2 ? (cosT - 0.2) * 0.045 : 0.0;
-      const x = sinT * rx * radiusMul;
-      const z = zc + cosT * rz * radiusMul + frontLift;
-      pos.push(x, y * radiusMul, z);
+      // Smooth forward lift at front hairline & subtle side/back volume without boxy ridges
+      const frontLift = (cosT > 0.15 && rawY > 0.18) ? (cosT - 0.15) * 0.05 : 0.0;
+      const sideBoost = Math.abs(sinT) * (rawY >= -0.22 && rawY <= 1.25 ? 0.025 : 0.0);
+      const backBoost = (cosT < -0.1 && rawY >= -0.45 && rawY <= 1.25) ? (-cosT) * 0.028 : 0.0;
+      const x = sinT * (rx * radiusMul + sideBoost);
+      const z = zc + cosT * (rz * radiusMul + backBoost) + frontLift;
+      pos.push(x, y, z);
       const l = Math.hypot(x, y - 0.2, z - zc) || 1;
       norm.push(x / l, (y - 0.2) / l, (z - zc) / l);
       uv.push(u, v);
