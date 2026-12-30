@@ -91,7 +91,7 @@ function parseOBJ(txt) {
 /**
  * Computes exact proportional CAD morph multipliers from detected face properties.
  */
-export function computeCADMorph(analysis, extraFrames = []) {
+export function computeCADMorph(analysis, extraFrames = [], partMetrics = null) {
   const a = analysis || {};
   const shape = a.shape || 'oval';
   const ratio = clamp(Number(a.ratio) || 1.36, 1.12, 1.62);
@@ -107,6 +107,14 @@ export function computeCADMorph(analysis, extraFrames = []) {
   const cheekMul = shape === 'diamond' ? 1.07 : shape === 'round' ? 1.05 : shape === 'square' ? 1.02 : 1.0;
   const chinProj = shape === 'heart' || shape === 'diamond' ? 0.06 : 0.0;
   const neckScale = clamp((widthMul + jawScale) * 0.5, 0.88, 1.14);
+
+  // Per-part size & aspect-ratio morphs from real detected landmarks (safely clamped!)
+  const pm = partMetrics || a.partMetrics || null;
+  const eyeScaleX = pm ? clamp(pm.eyeWidthRatio / 0.21, 0.86, 1.16) : 1.0;
+  const noseScaleX = pm ? clamp(pm.noseWidthRatio / 0.24, 0.86, 1.16) : 1.0;
+  const noseScaleY = pm ? clamp(pm.noseLengthRatio / 0.33, 0.88, 1.14) : 1.0;
+  const mouthScaleX = pm ? clamp(pm.mouthWidthRatio / 0.38, 0.86, 1.16) : 1.0;
+  const mouthScaleY = pm ? clamp(pm.lipAspect / 0.36, 0.86, 1.16) : 1.0;
 
   // Refine skull front-to-back depth slightly when real ±90° side-profile frames are supplied
   const list = Array.isArray(extraFrames) ? extraFrames : [];
@@ -134,6 +142,11 @@ export function computeCADMorph(analysis, extraFrames = []) {
     cheekMul,
     chinProj,
     neckScale,
+    eyeScaleX,
+    noseScaleX,
+    noseScaleY,
+    mouthScaleX,
+    mouthScaleY,
     is360,
     summaryLabel: `${shape.charAt(0).toUpperCase() + shape.slice(1)} · W ${Math.round(widthMul * 100)}% · H ${Math.round(heightMul * 100)}% · Jaw ${Math.round(jawRatio * 100)}%${is360 ? ' · 360°' : ''}`,
     idCode,
@@ -175,6 +188,24 @@ export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extra
     // Cheekbone flare
     const cb = Math.exp(-Math.pow((y0 + 0.04) / 0.28, 2));
     x *= 1.0 + (morph.cheekMul - 1.0) * cb * 0.65;
+
+    // Smooth per-part Gaussian proportion morphs (eyes, nose, mouth) from real video/photo ratios
+    if (morph.eyeScaleX && Math.abs(morph.eyeScaleX - 1.0) > 0.005) {
+      const ewL = Math.exp(-Math.pow((x0 + 0.32) / 0.16, 2) - Math.pow((y0 - 0.28) / 0.12, 2));
+      const ewR = Math.exp(-Math.pow((x0 - 0.32) / 0.16, 2) - Math.pow((y0 - 0.28) / 0.12, 2));
+      x += (x0 + 0.32) * (morph.eyeScaleX - 1.0) * ewL * 0.65;
+      x += (x0 - 0.32) * (morph.eyeScaleX - 1.0) * ewR * 0.65;
+    }
+    if (morph.noseScaleX && morph.noseScaleY) {
+      const nw = Math.exp(-Math.pow(x0 / 0.17, 2) - Math.pow((y0 + 0.02) / 0.24, 2));
+      x += x0 * (morph.noseScaleX - 1.0) * nw * 0.72;
+      y += (y0 + 0.02) * (morph.noseScaleY - 1.0) * nw * 0.60;
+    }
+    if (morph.mouthScaleX && morph.mouthScaleY) {
+      const mw = Math.exp(-Math.pow(x0 / 0.24, 2) - Math.pow((y0 + 0.40) / 0.15, 2));
+      x += x0 * (morph.mouthScaleX - 1.0) * mw * 0.75;
+      y += (y0 + 0.40) * (morph.mouthScaleY - 1.0) * mw * 0.65;
+    }
 
     // Exact CAD lock onto buildStandardHeadBust front (measured from canonical_face_model.obj):
     //   Cheek 234/454: X = ±0.766 (meets ear/cheek wall at ±0.79), Z = -0.060 (meets bust zc -0.10)

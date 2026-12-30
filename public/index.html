@@ -635,8 +635,8 @@
     <div class="modal-dialog scan-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
       <div class="scan-topbar">
         <div class="scan-topbar-left">
-          <h3 id="scanTitle" data-i18n="scanTitle">360° 3D Scan</h3>
-          <div class="scan-mode-pills" role="group" aria-label="Capture mode">
+          <h3 id="scanTitle" data-i18n="scanTitle">1-Video 3D Scan</h3>
+          <div class="scan-mode-pills" id="scanModePills" role="group" aria-label="Capture mode" hidden>
             <button type="button" class="scan-mode-pill active" id="btnScanMode8" aria-pressed="true">8 Full</button>
             <button type="button" class="scan-mode-pill" id="btnScanMode5" aria-pressed="false">5 Quick</button>
           </div>
@@ -650,13 +650,14 @@
       <!-- GIANT Live Video Area (~65% of mobile screen!) -->
       <div class="camera-stage scan-stage">
         <video id="scanVideo" autoplay playsinline muted></video>
+        <canvas id="scanLiveOverlay" class="scan-live-overlay"></canvas>
         <div class="cam-flash" id="scanFlash" hidden></div>
         <div class="oval-guide" id="scanGuide"></div>
 
         <!-- Floating Top HUD -->
         <div class="scan-dir-banner" id="scanDirBanner">
           <span class="scan-dir-arrow" id="scanDirArrow">●</span>
-          <span id="scanDirText">1/8 Front</span>
+          <span id="scanDirText">1-Video Auto Scan</span>
         </div>
         <div class="scan-hud-right">
           <button type="button" class="scan-hud-btn" id="btnFlipScanCam" title="Switch Front / Rear Camera" aria-label="Switch Camera">⇄</button>
@@ -668,23 +669,44 @@
         </div>
 
         <!-- Floating Bottom Cue on Video -->
-        <div class="scan-cue" id="scanCue">Look straight at camera</div>
+        <div class="scan-cue" id="scanCue">Tap Start — slowly turn left, center, right</div>
         <div class="scan-progress" id="scanProgress" hidden><div id="scanProgressBar"></div></div>
         <div class="camera-error" id="scanError" role="alert" hidden></div>
       </div>
 
-      <!-- Slim Horizontal Angle Filmstrip (tap any angle to jump/retake) -->
-      <div class="scan-slots-strip" id="scanSlotsGrid" role="list" aria-label="Capture angles"></div>
+      <!-- Live Detected Parts Tracker for 1-Video Scan -->
+      <div class="scan-live-chips" id="scanLivePartChips" aria-label="Live detected parts">
+        <span data-lp="forehead">Forehead</span>
+        <span data-lp="eyeBrowL">L Eye</span>
+        <span data-lp="eyeBrowR">R Eye</span>
+        <span data-lp="nose">Nose</span>
+        <span data-lp="mouth">Lips</span>
+        <span data-lp="cheekJawL">L Cheek</span>
+        <span data-lp="cheekJawR">R Cheek</span>
+        <span data-lp="chin">Chin</span>
+        <span data-lp="leftEar">L Ear</span>
+        <span data-lp="rightEar">R Ear</span>
+      </div>
 
-      <!-- Compact Primary Action Dock -->
+      <!-- Slim Horizontal Angle Filmstrip (hidden in Simple 1-Video mode; shown inside Manual Angles) -->
+      <div class="scan-slots-strip" id="scanSlotsGrid" role="list" aria-label="Capture angles" hidden></div>
+
+      <!-- Clean Primary Action Dock (1-Video Default!) -->
       <div class="scan-dock">
         <div class="scan-dock-row">
-          <button type="button" class="scan-btn-shutter" id="btnSnapAngle" title="Capture active angle (3s countdown for Back/Top)">
+          <button type="button" class="btn-build-3d scan-btn-onevideo" id="btnOneVideoStart">▶ Start 1-Video Scan</button>
+          <button type="button" class="scan-btn-shutter" id="btnOneVideoUpload" title="Upload an existing video">
+            <span>⬆</span>
+            <span>Video</span>
+          </button>
+          <button type="button" class="scan-btn-more" id="btnToggleScanMore" aria-expanded="false" aria-controls="scanMoreDrawer">More ▾</button>
+        </div>
+        <div class="scan-dock-row scan-manual-row" id="scanManualDockRow" hidden>
+          <button type="button" class="scan-btn-shutter" id="btnSnapAngle" title="Capture active angle">
             <span id="scanShutterIcon">◎</span>
             <span id="scanShutterLabel">Snap</span>
           </button>
           <button type="button" class="btn-build-3d" id="btnBuild5Clip3D" disabled>Build 3D (0/8)</button>
-          <button type="button" class="scan-btn-more" id="btnToggleScanMore" aria-expanded="false" aria-controls="scanMoreDrawer">More ▾</button>
         </div>
         <button type="button" class="mini-chip mini-chip-danger scan-stop-inline" id="btnStopScan" hidden>■ Stop Active Capture</button>
 

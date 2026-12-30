@@ -265,6 +265,25 @@ body.focus-mode .panel-section, body.focus-mode .quick-strip { display: none; }
 .part-tile strong { font-size: 9.5px; line-height: 1.1; color: var(--ink); white-space: nowrap; }
 .part-tile span { font-size: 8.5px; color: var(--muted); line-height: 1.1; }
 .part-tile.locked span { color: #207d4f; font-weight: 700; }
+.scan-live-overlay {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 2;
+}
+.scan-live-chips {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 4px;
+  padding: 6px 8px; background: rgba(18, 16, 14, 0.92);
+}
+.scan-live-chips span {
+  font-size: 9.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14); transition: all 0.18s ease;
+}
+.scan-live-chips span.hit {
+  background: rgba(47, 158, 102, 0.25); color: #7dffb2; border-color: #2f9e66;
+}
+.scan-btn-onevideo { flex: 2; font-size: 14px; font-weight: 700; padding: 10px 14px; }
+.scan-dock-row .scan-btn-shutter { flex: 0 0 auto; padding: 10px 14px; }
+.scan-manual-row { margin-top: 6px; }
 
 /* 3D Scan Scrubber */
 .scan-bar {

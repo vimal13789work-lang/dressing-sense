@@ -706,11 +706,52 @@ export function classifyVideoAngleBucket(view, analysis = {}) {
 }
 
 /**
+ * Measures real per-part anatomical sizes & aspect ratios from MediaPipe 478 landmarks
+ * so the 3D dummy head morphs individual eyes, nose, and mouth proportions to match!
+ */
+export function measurePartProportions(landmarks) {
+  if (!landmarks || landmarks.length < 468) return null;
+  const dist = (a, b) => Math.hypot(
+    (landmarks[a]?.x || 0) - (landmarks[b]?.x || 0),
+    (landmarks[a]?.y || 0) - (landmarks[b]?.y || 0)
+  );
+  const faceW = Math.max(0.04, dist(234, 454));
+  const faceH = Math.max(0.06, dist(10, 152));
+
+  const eyeCenterLX = (landmarks[33].x + landmarks[133].x) * 0.5;
+  const eyeCenterLY = (landmarks[33].y + landmarks[133].y) * 0.5;
+  const eyeCenterRX = (landmarks[362].x + landmarks[263].x) * 0.5;
+  const eyeCenterRY = (landmarks[362].y + landmarks[263].y) * 0.5;
+  const eyeSpacing = Math.hypot(eyeCenterRX - eyeCenterLX, eyeCenterRY - eyeCenterLY);
+
+  const eyeWL = Math.max(0.01, dist(33, 133));
+  const eyeWR = Math.max(0.01, dist(362, 263));
+  const eyeHL = dist(159, 145);
+  const eyeHR = dist(386, 374);
+  const eyeAspect = ((eyeHL / eyeWL) + (eyeHR / eyeWR)) * 0.5;
+
+  const noseW = Math.max(0.01, dist(129, 358));
+  const noseH = Math.max(0.01, dist(168, 2));
+  const mouthW = Math.max(0.01, dist(61, 291));
+  const mouthH = Math.max(0.005, dist(0, 17));
+
+  return {
+    eyeSpacingRatio: Number(clamp(eyeSpacing / faceW, 0.30, 0.58).toFixed(3)),
+    eyeWidthRatio: Number(clamp(((eyeWL + eyeWR) * 0.5) / faceW, 0.14, 0.30).toFixed(3)),
+    eyeAspect: Number(clamp(eyeAspect, 0.16, 0.55).toFixed(3)),
+    noseWidthRatio: Number(clamp(noseW / faceW, 0.16, 0.36).toFixed(3)),
+    noseLengthRatio: Number(clamp(noseH / faceH, 0.24, 0.44).toFixed(3)),
+    mouthWidthRatio: Number(clamp(mouthW / faceW, 0.28, 0.54).toFixed(3)),
+    lipAspect: Number(clamp(mouthH / mouthW, 0.18, 0.62).toFixed(3)),
+  };
+}
+
+/**
  * Generates crisp 72×72 thumbnail previews for every anatomical part pasted onto
  * the 3D dummy head so the user can see live in real time exactly which pixels
  * came from their video/photos for each body part!
  */
-export function extractPartPreviews(picks, earTextures, canonFaceCanvas, skinHex = '#be8d6c', hairProfile = null) {
+export function extractPartPreviews(picks, earTextures, canonFaceCanvas, skinHex = '#be8d6c', hairProfile = null, partMetrics = null) {
   const cropUV = (srcCanvas, u0, v0, u1, v1) => {
     if (!srcCanvas) return '';
     try {
@@ -737,13 +778,14 @@ export function extractPartPreviews(picks, earTextures, canonFaceCanvas, skinHex
     const n = entry?.frame?.frameIdx;
     return typeof n === 'number' ? `#${n + 1}` : 'Photo';
   };
+  const pct = (v) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '');
 
   const parts = [
     { id: 'forehead', label: 'Forehead', status: picks?.forehead ? 'locked' : 'base', source: fIdx(picks?.forehead), dataUrl: cropUV(canonFaceCanvas, 0.24, 0.08, 0.76, 0.30) },
-    { id: 'eyeBrowL', label: 'L Eye', status: picks?.eyeBrowL ? 'locked' : 'base', source: fIdx(picks?.eyeBrowL), dataUrl: cropUV(canonFaceCanvas, 0.16, 0.28, 0.48, 0.48) },
-    { id: 'eyeBrowR', label: 'R Eye', status: picks?.eyeBrowR ? 'locked' : 'base', source: fIdx(picks?.eyeBrowR), dataUrl: cropUV(canonFaceCanvas, 0.52, 0.28, 0.84, 0.48) },
-    { id: 'nose', label: 'Nose', status: picks?.nose ? 'locked' : 'base', source: fIdx(picks?.nose), dataUrl: cropUV(canonFaceCanvas, 0.36, 0.34, 0.64, 0.64) },
-    { id: 'mouth', label: 'Lips', status: picks?.mouth ? 'locked' : 'base', source: fIdx(picks?.mouth), dataUrl: cropUV(canonFaceCanvas, 0.30, 0.60, 0.70, 0.82) },
+    { id: 'eyeBrowL', label: 'L Eye', status: picks?.eyeBrowL ? 'locked' : 'base', source: partMetrics ? `W:${pct(partMetrics.eyeWidthRatio)}` : fIdx(picks?.eyeBrowL), dataUrl: cropUV(canonFaceCanvas, 0.16, 0.28, 0.48, 0.48) },
+    { id: 'eyeBrowR', label: 'R Eye', status: picks?.eyeBrowR ? 'locked' : 'base', source: partMetrics ? `AR:${partMetrics.eyeAspect.toFixed(2)}` : fIdx(picks?.eyeBrowR), dataUrl: cropUV(canonFaceCanvas, 0.52, 0.28, 0.84, 0.48) },
+    { id: 'nose', label: 'Nose', status: picks?.nose ? 'locked' : 'base', source: partMetrics ? `W:${pct(partMetrics.noseWidthRatio)}` : fIdx(picks?.nose), dataUrl: cropUV(canonFaceCanvas, 0.36, 0.34, 0.64, 0.64) },
+    { id: 'mouth', label: 'Lips', status: picks?.mouth ? 'locked' : 'base', source: partMetrics ? `W:${pct(partMetrics.mouthWidthRatio)}` : fIdx(picks?.mouth), dataUrl: cropUV(canonFaceCanvas, 0.30, 0.60, 0.70, 0.82) },
     { id: 'cheekJawL', label: 'L Cheek', status: picks?.sideNeg ? 'locked' : (picks?.primary ? 'front' : 'base'), source: fIdx(picks?.sideNeg || picks?.primary), dataUrl: cropUV(canonFaceCanvas, 0.04, 0.44, 0.38, 0.76) },
     { id: 'cheekJawR', label: 'R Cheek', status: picks?.sidePos ? 'locked' : (picks?.primary ? 'front' : 'base'), source: fIdx(picks?.sidePos || picks?.primary), dataUrl: cropUV(canonFaceCanvas, 0.62, 0.44, 0.96, 0.76) },
     { id: 'chin', label: 'Chin', status: picks?.chin ? 'locked' : 'base', source: fIdx(picks?.chin), dataUrl: cropUV(canonFaceCanvas, 0.30, 0.74, 0.70, 0.96) },
@@ -768,6 +810,7 @@ export function extractPartPreviews(picks, earTextures, canonFaceCanvas, skinHex
     skinHex,
     hairHex: hairProfile?.hairHex || '#1e1916',
     hairSource: hairProfile?.source || 'auto',
+    metrics: partMetrics || null,
   };
 }
 

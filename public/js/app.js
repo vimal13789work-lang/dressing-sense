@@ -1665,11 +1665,22 @@ async function openScanModal() {
     $('btnToggleScanMore').setAttribute('aria-expanded', 'false');
     $('btnToggleScanMore').textContent = 'More ▾';
   }
+  if ($('scanSlotsGrid')) $('scanSlotsGrid').hidden = true;
+  if ($('scanManualDockRow')) $('scanManualDockRow').hidden = true;
+  if ($('scanModePills')) $('scanModePills').hidden = true;
+  updateScanLiveChips(new Set());
+  const ov = $('scanLiveOverlay');
+  if (ov) ov.getContext('2d')?.clearRect(0, 0, ov.width, ov.height);
   stopScanAll();
   syncVoiceButton();
   syncScanModePills();
   switchScanTab(state.scanTab || 'clips');
   renderScanSlots();
+  if ($('scanDirArrow')) $('scanDirArrow').textContent = '●';
+  if ($('scanDirText')) $('scanDirText').textContent = '1-Video Auto Scan';
+  if ($('scanCue')) $('scanCue').textContent = state.lang === 'hi'
+    ? 'Start दबाएँ — धीरे-धीरे सीधा, बाएँ, दाएँ घुमाएँ'
+    : 'Tap Start — slowly turn left, center, right';
   renderAutoRoadmap(-1, 2);
 
   const v = $('scanVideo');
@@ -1680,21 +1691,18 @@ async function openScanModal() {
     $('scanGuide').hidden = true;
     $('scanDirBanner').hidden = true;
     $('scanCue').hidden = true;
-    $('scanError').textContent = 'Camera unavailable — tap More ▾ → Upload Angle or Gallery!';
+    $('scanError').textContent = 'Camera unavailable — tap Video button below to upload 1 video!';
     return;
   }
   try {
     state.scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: state.scanFacing } }, audio: false });
     $('scanVideo').srcObject = state.scanStream;
-    if (state.autoSaveScan && state.scanTab === 'clips') {
-      startPoseAutoCapture();
-    }
   } catch (e) {
     $('scanError').hidden = false;
     $('scanGuide').hidden = true;
     $('scanDirBanner').hidden = true;
     $('scanCue').hidden = true;
-    $('scanError').textContent = `Camera unavailable (${e.name}). Tap More ▾ → Upload Angle or Gallery!`;
+    $('scanError').textContent = `Camera unavailable (${e.name}). Tap Video button below to upload 1 video!`;
   }
 }
 
@@ -1893,6 +1901,182 @@ async function build3DFrom5Clips() {
   $('scanModal').hidden = true;
   stopStream(state.scanStream); state.scanStream = null;
   await ingestScanFrames(allItems);
+}
+
+function updateScanLiveChips(seenSet) {
+  const wrap = $('scanLivePartChips');
+  if (!wrap) return;
+  wrap.querySelectorAll('span[data-lp]').forEach((el) => {
+    el.classList.toggle('hit', Boolean(seenSet && seenSet.has(el.dataset.lp)));
+  });
+}
+
+function drawLiveCameraParts(overlay, landmarks, view) {
+  if (!overlay) return;
+  const rect = overlay.getBoundingClientRect();
+  const cw = Math.max(1, Math.round(rect.width || 480));
+  const ch = Math.max(1, Math.round(rect.height || 640));
+  if (overlay.width !== cw || overlay.height !== ch) {
+    overlay.width = cw;
+    overlay.height = ch;
+  }
+  const ctx = overlay.getContext('2d');
+  ctx.clearRect(0, 0, cw, ch);
+  if (!landmarks || landmarks.length < 468) return;
+
+  const pt = (i) => ({ x: landmarks[i].x * cw, y: landmarks[i].y * ch });
+  const drawTag = (label, x, y, color = '#7dffb2') => {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.font = '700 10px system-ui, sans-serif';
+    const tw = ctx.measureText(label).width + 10;
+    ctx.fillStyle = 'rgba(12, 34, 22, 0.80)';
+    ctx.beginPath(); ctx.roundRect(x - tw * 0.5, y - 20, tw, 15, 6); ctx.fill();
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x, y - 9);
+    ctx.restore();
+  };
+
+  // Subtle face oval outline
+  ctx.save();
+  ctx.strokeStyle = 'rgba(125, 255, 178, 0.55)';
+  ctx.lineWidth = 1.6;
+  const ovalIdx = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+  ctx.beginPath();
+  ovalIdx.forEach((idx, k) => {
+    const p = pt(idx);
+    if (k === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+  });
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+
+  drawTag('Forehead', pt(151).x, pt(151).y);
+  drawTag('L Eye', (pt(33).x + pt(133).x) * 0.5, (pt(33).y + pt(133).y) * 0.5);
+  drawTag('R Eye', (pt(362).x + pt(263).x) * 0.5, (pt(362).y + pt(263).y) * 0.5);
+  drawTag('Nose', pt(1).x, pt(1).y);
+  drawTag('Lips', (pt(13).x + pt(14).x) * 0.5, (pt(13).y + pt(14).y) * 0.5 + 14);
+  drawTag('Chin', pt(152).x, pt(152).y + 18);
+  if (view?.isNegSide) drawTag('L Ear', pt(234).x - 18, pt(234).y, '#ffd166');
+  if (view?.isPosSide) drawTag('R Ear', pt(454).x + 18, pt(454).y, '#ffd166');
+}
+
+async function runSimpleOneVideoScan(durationMs = 9000) {
+  if (!state.scanStream || !$('scanVideo').videoWidth) {
+    showToast('Camera unavailable — tap Video button to upload a video!');
+    return;
+  }
+  stopScanAll();
+  state.scanCancelled = false;
+  const isHi = state.lang === 'hi';
+  const btn = $('btnOneVideoStart');
+  if (btn) { btn.disabled = true; btn.textContent = 'Preparing AI…'; }
+  $('btnStopScan').hidden = false;
+
+  await Promise.all([initMediaPipe(), loadCanonicalFaceOBJ()]);
+  if (btn) btn.textContent = 'Recording…';
+
+  const seenParts = new Set();
+  updateScanLiveChips(seenParts);
+  const buckets = new Map();
+  const fallback = [];
+  const off = document.createElement('canvas');
+  const overlay = $('scanLiveOverlay');
+
+  $('scanProgress').hidden = false;
+  $('scanGuide').classList.add('recording');
+  $('scanDirArrow').classList.add('pulse');
+  speakCue(isHi
+    ? 'एक ही वीडियो में धीरे-धीरे सीधा, बाएँ, और दाएँ घुमाएँ।'
+    : 'One simple video. Slowly look straight, then left, then right.');
+
+  const t0 = performance.now();
+  let lastSnap = 0;
+
+  const tick = async () => {
+    if (state.scanCancelled || $('scanModal').hidden || !state.scanStream) {
+      if (btn) { btn.disabled = false; btn.textContent = '▶ Start 1-Video Scan'; }
+      return;
+    }
+    const elap = performance.now() - t0;
+    const pct = Math.min(100, (elap / durationMs) * 100);
+    $('scanProgressBar').style.width = `${pct}%`;
+
+    // Calm 3-step visual cue over ONE continuous video
+    if (pct < 33) {
+      $('scanDirArrow').textContent = '●';
+      $('scanDirText').textContent = `Straight · ${seenParts.size}/10 parts`;
+      $('scanCue').textContent = isHi ? 'सीधे कैमरे में देखें (आँखें खुली)' : 'Look straight (eyes open)';
+    } else if (pct < 66) {
+      $('scanDirArrow').textContent = '←';
+      $('scanDirText').textContent = `Turn Left · ${seenParts.size}/10 parts`;
+      $('scanCue').textContent = isHi ? 'धीरे-धीरे बाएँ घुमाएँ (बायाँ कान दिखे)' : 'Slowly turn LEFT (show left ear)';
+    } else {
+      $('scanDirArrow').textContent = '→';
+      $('scanDirText').textContent = `Turn Right · ${seenParts.size}/10 parts`;
+      $('scanCue').textContent = isHi ? 'धीरे-धीरे दाएँ घुमाएँ (दायाँ कान दिखे)' : 'Slowly turn RIGHT (show right ear)';
+    }
+
+    if (elap - lastSnap >= 280) {
+      lastSnap = elap;
+      const v = $('scanVideo');
+      const dataUrl = snapVideoFrame(v, state.scanFacing === 'user');
+      off.width = Math.min(480, v.videoWidth || 480);
+      off.height = Math.round(((v.videoHeight || 640) / Math.max(1, v.videoWidth || 480)) * off.width);
+      const cx = off.getContext('2d');
+      if (state.scanFacing === 'user') { cx.translate(off.width, 0); cx.scale(-1, 1); }
+      cx.drawImage(v, 0, 0, off.width, off.height);
+      const sharp = computeFrameSharpness(off);
+
+      let bucket = 'other';
+      let score = sharp;
+      if (isMediaPipeReady()) {
+        try {
+          const mp = enrichAnalysisWithMediaPipe(off, { detected: false, yaw: 0, pitch: 0 });
+          const view = classifyFaceView(mp.landmarks, mp);
+          drawLiveCameraParts(overlay, mp.landmarks, view);
+          if (view.valid) {
+            bucket = classifyVideoAngleBucket(view, mp);
+            score = sharp * (0.75 + view.mouthNeutral * 0.15 + Math.min(view.eyeOpenLeft, view.eyeOpenRight) * 0.15);
+            ['forehead', 'eyeBrowL', 'eyeBrowR', 'nose', 'mouth', 'chin'].forEach((k) => seenParts.add(k));
+            if (view.isNegSide) { seenParts.add('cheekJawL'); if (Math.abs(view.noseOffset) >= 0.22) seenParts.add('leftEar'); }
+            if (view.isPosSide) { seenParts.add('cheekJawR'); if (Math.abs(view.noseOffset) >= 0.22) seenParts.add('rightEar'); }
+            if (view.isFront) { seenParts.add('cheekJawL'); seenParts.add('cheekJawR'); }
+            updateScanLiveChips(seenParts);
+          }
+        } catch {}
+      }
+      if (bucket !== 'other') {
+        if (!buckets.has(bucket)) buckets.set(bucket, []);
+        buckets.get(bucket).push({ dataUrl, sharp, score });
+      }
+      fallback.push({ dataUrl, sharp, score });
+    }
+
+    if (elap < durationMs) {
+      requestAnimationFrame(tick);
+    } else {
+      const kept = [];
+      for (const b of ['front', 'left45', 'right45', 'leftSide', 'rightSide', 'up', 'down']) {
+        const list = buckets.get(b);
+        if (!list?.length) continue;
+        list.sort((a, b2) => b2.score - a.score);
+        for (const c of list.slice(0, 2)) kept.push(c.dataUrl);
+      }
+      if (!kept.length) fallback.sort((a, b) => b.sharp - a.sharp).slice(0, 10).forEach((c) => kept.push(c.dataUrl));
+
+      if (btn) { btn.disabled = false; btn.textContent = '▶ Start 1-Video Scan'; }
+      if (overlay) overlay.getContext('2d')?.clearRect(0, 0, overlay.width, overlay.height);
+      stopScanAll();
+      $('scanModal').hidden = true;
+      stopStream(state.scanStream); state.scanStream = null;
+      speakCue(isHi ? 'वीडियो पूरा! अब हर पार्ट 3D डमी हेड पर लग रहा है।' : 'Video done! Pasting every part live on your 3D head.');
+      await ingestScanFrames(kept);
+    }
+  };
+  requestAnimationFrame(tick);
 }
 
 function runTimedScan(durationMs = 10000) {
@@ -2654,11 +2838,16 @@ function bindEvents() {
   $('btnScanMode8')?.addEventListener('click', () => switchScanMode('full8'));
   $('btnScanMode5')?.addEventListener('click', () => switchScanMode('quick5'));
   $('btnFlipScanCam')?.addEventListener('click', flipScanCamera);
+  $('btnOneVideoStart')?.addEventListener('click', () => runSimpleOneVideoScan(9000));
+  $('btnOneVideoUpload')?.addEventListener('click', () => $('videoUploadInput').click());
   $('btnToggleScanMore')?.addEventListener('click', () => {
     const d = $('scanMoreDrawer');
     if (!d) return;
     const open = d.hidden;
     d.hidden = !open;
+    if ($('scanSlotsGrid')) $('scanSlotsGrid').hidden = !open;
+    if ($('scanManualDockRow')) $('scanManualDockRow').hidden = !open;
+    if ($('scanModePills')) $('scanModePills').hidden = !open;
     $('btnToggleScanMore').setAttribute('aria-expanded', String(open));
     $('btnToggleScanMore').textContent = open ? 'Less ▴' : 'More ▾';
   });

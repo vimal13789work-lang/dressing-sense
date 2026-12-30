@@ -34,6 +34,7 @@ import {
   estimateDefaultHairProfile,
   validateOptionalHairPhoto,
   extractPartPreviews,
+  measurePartProportions,
 } from './face-part-mapper.js';
 
 const EXTRA_CAPS = [
@@ -306,7 +307,6 @@ export class OfflineHead3D {
     const analysis = consensusAnalysis || valid[0].analysis;
     this.consensus = analysis;
     this.faceProps = extractFace3DProps(analysis, valid.length);
-    this.cadMorph = computeCADMorph(analysis, valid);
 
     // Separate explicit optional rear/top hair shots from face frames
     const faceCandidates = valid.filter((f) => f.angleId !== 'back' && f.angleId !== 'top');
@@ -323,6 +323,9 @@ export class OfflineHead3D {
     const primary = primaryEntry?.frame
       || [...(faceCandidates.length ? faceCandidates : valid)]
         .sort((a, b) => Math.abs(a.analysis.yaw || 0) - Math.abs(b.analysis.yaw || 0))[0];
+
+    const partMetrics = primaryEntry ? measurePartProportions(primary.analysis?.landmarks) : null;
+    this.cadMorph = computeCADMorph(analysis, valid, partMetrics);
 
     const sideNegEntry = validMP.find((e) => e.view.isNegSide) || null;
     const sidePosEntry = validMP.find((e) => e.view.isPosSide) || null;
@@ -508,7 +511,8 @@ export class OfflineHead3D {
             earTextures,
             baked.canvas,
             skinHex,
-            hairProfile
+            hairProfile,
+            partMetrics
           );
 
           if (this.faceTexNoHair) {
