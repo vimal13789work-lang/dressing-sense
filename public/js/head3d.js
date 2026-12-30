@@ -267,6 +267,7 @@ export class OfflineHead3D {
     this.partReport = null;
     this.partPreviews = null;
     this.livePasteLabel = '';
+    this._cachedHairProfile = null;
   }
 
   exportOBJ() {
@@ -299,7 +300,7 @@ export class OfflineHead3D {
     return lines.join('\n');
   }
 
-  buildAtlas(frames, consensusAnalysis) {
+  buildAtlas(frames, consensusAnalysis, opts = {}) {
     const valid = (frames || []).filter((f) => f && f.image && f.analysis);
     if (!valid.length) return null;
 
@@ -345,12 +346,16 @@ export class OfflineHead3D {
     const skinHex = cleanSkin.skinHex || analysis.skinHex || '#be8d6c';
     const sideSkinHex = cleanSkin.sideHex || shadeHex(skinHex, -8);
 
-    // 2. Estimate natural hair color & wrap automatically (Top Crown / Back photos are optional!)
-    const hairProfile = estimateDefaultHairProfile(
-      primary,
-      [sideNegEntry, sidePosEntry].filter(Boolean),
-      analysis.naturalHairHex || '#1e1916'
-    );
+    // 2. Estimate natural hair color & wrap automatically (reuse cache during live updates to save mobile CPU!)
+    const useCachedHair = Boolean(opts?.skipHairSeg && this._cachedHairProfile);
+    const hairProfile = useCachedHair
+      ? this._cachedHairProfile
+      : estimateDefaultHairProfile(
+          primary,
+          [sideNegEntry, sidePosEntry].filter(Boolean),
+          analysis.naturalHairHex || '#1e1916'
+        );
+    if (!useCachedHair) this._cachedHairProfile = hairProfile;
     const hairHex = (backFrame && sampleAverageHex(backFrame.image, 0.25, 0.65))
       || (topFrame && sampleAverageHex(topFrame.image, 0.25, 0.75))
       || hairProfile.hairHex;

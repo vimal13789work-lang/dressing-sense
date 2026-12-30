@@ -1976,6 +1976,8 @@ const liveBuild = {
   bestScores: {},
   bestFrames: {},
   frameCounter: 0,
+  snapCount: 0,
+  lastAlertMsg: '',
 };
 
 function setLiveBuildAlert(msg = '') {
@@ -2004,7 +2006,11 @@ function syncLiveBuildUI() {
   }
   if (flipBtn) flipBtn.hidden = !liveBuild.active;
   if (resetBtn) resetBtn.hidden = !liveBuild.active && !Object.keys(liveBuild.bestFrames).length;
-  if (pip) pip.hidden = !(liveBuild.active && liveBuild.showVideo);
+  if (pip) {
+    // Keep element rendered (non-display:none) while active so mobile browsers keep decoding frames!
+    pip.hidden = !liveBuild.active;
+    pip.classList.toggle('pip-hidden', liveBuild.active && !liveBuild.showVideo);
+  }
   if (video) video.style.transform = liveBuild.facing === 'user' ? 'scaleX(-1)' : 'none';
 }
 
@@ -2021,6 +2027,7 @@ function getLiveUniqueFrames() {
 
 function stopLiveBuild(lock = true) {
   if (liveBuild.timer) {
+    clearTimeout(liveBuild.timer);
     clearInterval(liveBuild.timer);
     liveBuild.timer = null;
   }
@@ -2062,8 +2069,10 @@ function resetLiveBuildParts() {
   liveBuild.bestScores = {};
   liveBuild.bestFrames = {};
   liveBuild.frameCounter = 0;
+  liveBuild.snapCount = 0;
+  liveBuild.lastAlertMsg = '';
   setLiveBuildAlert('');
-  head3d.livePasteLabel = liveBuild.active ? 'LIVE · Scanning…' : '';
+  head3d.livePasteLabel = liveBuild.active ? 'LIVE · Scanning (1s)…' : '';
   if (state.baseImage && state.analysis && !liveBuild.active) {
     head3d.buildAtlas([{ image: state.baseImage, analysis: state.analysis }], state.analysis);
   }
@@ -2091,7 +2100,10 @@ async function flipLiveBuildCamera() {
       audio: false,
     });
     const v = $('liveBuildVideo');
-    if (v) v.srcObject = liveBuild.stream;
+    if (v) {
+      v.srcObject = liveBuild.stream;
+      v.play?.().catch(() => {});
+    }
     setLiveBuildAlert('');
   } catch (e) {
     liveBuild.facing = liveBuild.facing === 'user' ? 'environment' : 'user';
@@ -2172,15 +2184,21 @@ async function startLiveBuild() {
   }
 
   const video = $('liveBuildVideo');
-  if (video) video.srcObject = liveBuild.stream;
+  if (video) {
+    video.srcObject = liveBuild.stream;
+    video.play?.().catch(() => {});
+  }
 
   liveBuild.active = true;
-  liveBuild.showVideo = false; // HIDDEN by default until user clicks Show Video!
+  liveBuild.showVideo = false; // Keep tiny rendered element while hidden so mobile browsers keep decoding!
   liveBuild.busy = false;
-  head3d.livePasteLabel = 'LIVE · Look straight, left, right';
+  liveBuild.snapCount = 0;
+  liveBuild.lastAlertMsg = '';
+  head3d.livePasteLabel = 'LIVE · Starting (1s pace)…';
   syncLiveBuildUI();
   renderCanvas();
 
+  const LIVE_INTERVAL_MS = 1000;
   const off = document.createElement('canvas');
   const partNice = {
     forehead: 'Forehead', eyeBrowL: 'L Eye', eyeBrowR: 'R Eye',
@@ -2188,8 +2206,26 @@ async function startLiveBuild() {
     chin: 'Chin', leftEar: 'L Ear', rightEar: 'R Ear',
   };
 
-  liveBuild.timer = setInterval(async () => {
-    if (!liveBuild.active || liveBuild.busy || !video || !video.videoWidth || !isMediaPipeReady()) return;
+  const scheduleNextTick = (delayMs = LIVE_INTERVAL_MS) => {
+    if (!liveBuild.active) return;
+    if (liveBuild.timer) clearTimeout(liveBuild.timer);
+    liveBuild.timer = setTimeout(runOneLiveTick, delayMs);
+  };
+
+  const runOneLiveTick = async () => {
+    if (!liveBuild.active) return;
+    if (!video || !isMediaPipeReady()) {
+      scheduleNextTick(500);
+      return;
+    }
+    if (video.paused && video.srcObject) {
+      video.play?.().catch(() => {});
+    }
+    if (!video.videoWidth || !video.videoHeight) {
+      scheduleNextTick(500);
+      return;
+    }
+
     liveBuild.busy = true;
     try {
       const vw = video.videoWidth;
@@ -2209,13 +2245,21 @@ async function startLiveBuild() {
       const rawAn = analyzeFaceOffline(off, null);
       const mp = enrichAnalysisWithMediaPipe(off, rawAn);
       const view = classifyFaceView(mp.landmarks, mp);
+      liveBuild.snapCount++;
+
+      if (liveBuild.lastAlertMsg) {
+        liveBuild.lastAlertMsg = '';
+        setLiveBuildAlert('');
+      }
 
       // Update optional live PiP overlay ONLY when user toggled Show Video ON
       if (liveBuild.showVideo) {
         drawLiveCameraParts($('liveBuildOverlay'), mp.landmarks, view);
       }
+      const lockedTotal = Object.keys(liveBuild.bestScores).length;
       if (!view.valid) {
-        liveBuild.busy = false;
+        head3d.livePasteLabel = `LIVE #${liveBuild.snapCount} · Face not centered (${lockedTotal}/10)`;
+        renderCanvas();
         return;
       }
 
@@ -2233,6 +2277,8 @@ async function startLiveBuild() {
         liveBuild.frameCounter++;
         const dataUrl = off.toDataURL('image/jpeg', 0.88);
         const img = await loadImage(dataUrl);
+        if (!liveBuild.active) return;
+
         const frameObj = {
           dataUrl,
           image: img,
@@ -2259,19 +2305,34 @@ async function startLiveBuild() {
             : Math.max(-18, Math.min(18, view.yawEst || 0));
         const targetPitch = Math.max(-18, Math.min(20, (mp.pitch || 0) * 0.4 + 4));
         const topUp = upgraded.sort((a, b) => b.sc - a.sc)[0];
-        const lockedTotal = Object.keys(liveBuild.bestScores).length;
+        const newLocked = Object.keys(liveBuild.bestScores).length;
 
-        head3d.livePasteLabel = `LIVE · ${partNice[topUp.partId] || topUp.partId} ${topUp.sc}% (${lockedTotal}/10)`;
+        head3d.livePasteLabel = `LIVE #${liveBuild.snapCount} · ${partNice[topUp.partId] || topUp.partId} ${topUp.sc}% (${newLocked}/10)`;
         head3d.setPose(targetYaw, targetPitch);
-        head3d.buildAtlas(unique, state.analysis);
+        // Skip repeated hair_segmenter.tflite during live ticks (runs once on lock!)
+        head3d.buildAtlas(unique, state.analysis, { skipHairSeg: true });
         updateStage3dCard();
         renderLivePartsPanel(true);
         renderCanvas();
         syncLiveBuildUI();
+      } else {
+        head3d.livePasteLabel = `LIVE #${liveBuild.snapCount} · ${lockedTotal}/10 parts`;
+        renderCanvas();
       }
-    } catch {}
-    liveBuild.busy = false;
-  }, 320);
+    } catch (err) {
+      const msg = `Live scan issue: ${err?.message || err}`;
+      console.warn('liveBuild tick error:', err);
+      if (liveBuild.lastAlertMsg !== msg) {
+        liveBuild.lastAlertMsg = msg;
+        setLiveBuildAlert(msg);
+      }
+    } finally {
+      liveBuild.busy = false;
+      scheduleNextTick(LIVE_INTERVAL_MS);
+    }
+  };
+
+  scheduleNextTick(350);
 }
 
 async function runSimpleOneVideoScan(durationMs = 9000) {
