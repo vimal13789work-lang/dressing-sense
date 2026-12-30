@@ -7,6 +7,7 @@ import { initMediaPipe, isMediaPipeReady, enrichAnalysisWithMediaPipe } from './
 import { StudioRenderer } from './renderer.js';
 import { OfflineHead3D } from './head3d.js';
 import { loadCanonicalFaceOBJ } from './cad-head-engine.js';
+import { classifyFaceView, classifyVideoAngleBucket } from './face-part-mapper.js';
 import { runRecommendationEngine, aggregateScanProfiles } from './recommendation-engine.js';
 import { AUTO_CATEGORIES, AUTO_OCCASIONS, AUTO_FEATURES, computeAutoPilot } from './auto-studio.js';
 import { initProSuite } from './pro-ui.js';
@@ -794,6 +795,30 @@ function updateStage3dCard() {
   $('canvasHint').textContent = head3d.showAtlas
     ? 'Multi-view 3D UV texture atlas stitched offline'
     : 'Drag to rotate 3D head · Pinch/scroll zoom · Double-tap reset';
+  renderLivePartsPanel();
+}
+
+function renderLivePartsPanel(forceShow = false) {
+  const panel = $('livePartsPanel');
+  const grid = $('livePartsGrid');
+  if (!panel || !grid) return;
+  const pv = head3d.partPreviews;
+  if (forceShow && pv) panel.hidden = false;
+  const btn = $('btnToggleParts');
+  if (btn) btn.setAttribute('aria-pressed', String(!panel.hidden));
+  if (!pv || !pv.parts?.length) {
+    grid.innerHTML = '';
+    return;
+  }
+  if ($('swatchSkin')) $('swatchSkin').style.background = pv.skinHex || '#be8d6c';
+  if ($('swatchHair')) $('swatchHair').style.background = pv.hairHex || '#1e1916';
+  grid.innerHTML = pv.parts.map((p) => `
+    <div class="part-tile ${p.status === 'locked' ? 'locked' : ''}">
+      ${p.dataUrl ? `<img src="${p.dataUrl}" alt="${p.label}" />` : ''}
+      <strong>${p.label}</strong>
+      <span>${p.status === 'locked' ? `✓ ${p.source}` : p.source}</span>
+    </div>
+  `).join('');
 }
 
 function setBuildProgress(pct, text) {
@@ -872,12 +897,20 @@ function applyScanFrame(idx, keepConsensus = false) {
 
 async function ingestScanFrames(items) {
   if (!items || !items.length) { showToast('No frames captured.'); return; }
-  setBuildProgress(12, '0/4 Loading offline 478-landmark & 3D base model...');
+  setBuildProgress(10, '0/3 Loading offline 478-landmark & 3D dummy head...');
   await Promise.all([initMediaPipe(), loadCanonicalFaceOBJ()]);
-  setBuildProgress(18, `1/4 Analyzing ${items.length} multi-angle frames offline...`);
-  await new Promise((r) => setTimeout(r, 20));
+
+  // Enter Bare 3D Dummy Head view IMMEDIATELY so the user watches every part paste LIVE!
+  state.mode3d = true;
+  state.hairOn3D = false;
+  head3d.showAtlas = false;
+  head3d.livePasteLabel = 'Preparing dummy head...';
+  if ($('livePartsPanel')) $('livePartsPanel').hidden = false;
+  updateStage3dCard();
 
   const frames = [];
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 10)));
+
   for (let i = 0; i < items.length; i++) {
     const raw = items[i];
     const dataUrl = typeof raw === 'string' ? raw : raw?.dataUrl;
@@ -886,6 +919,7 @@ async function ingestScanFrames(items) {
     const angleId = typeof raw === 'object' && raw !== null ? (raw.angleId || '') : '';
     const slotLabel = typeof raw === 'object' && raw !== null ? (raw.slotLabel || '') : '';
     if (!dataUrl) continue;
+
     try {
       const img = await loadImage(dataUrl);
       let analysis = analyzeFaceOffline(img, null);
@@ -893,18 +927,55 @@ async function ingestScanFrames(items) {
       if (!isRearOrTop && isMediaPipeReady()) {
         analysis = enrichAnalysisWithMediaPipe(img, analysis);
       }
-      // Only fall back to slot hint angles when MediaPipe landmarks are unavailable
-      // (NEVER override detected landmark direction — prevents left/right ear swaps!)
       if (analysis.engine !== 'mediapipe-478') {
         if (hintYaw !== undefined && isRearOrTop) analysis.yaw = hintYaw;
         if (hintPitch !== undefined && isRearOrTop) analysis.pitch = hintPitch;
       }
-      frames.push({ dataUrl, image: img, analysis, angleId, slotLabel });
+
+      const view = classifyFaceView(analysis.landmarks, analysis);
+      const frameObj = { dataUrl, image: img, analysis, angleId, slotLabel, frameIdx: i, view };
+      frames.push(frameObj);
+      state.baseImage = img;
+
+      // Progressive realtime rebuild & live pose follow as each frame pastes onto dummy head!
+      const liveFaceFrames = frames.filter((f) => f.angleId !== 'back' && f.angleId !== 'top');
+      const liveConsensus = aggregateScanProfiles(liveFaceFrames.length ? liveFaceFrames : frames) || analysis;
+      state.analysis = liveConsensus;
+
+      let partLabel = `Frame ${i + 1}/${items.length}`;
+      let targetYaw = 0;
+      let targetPitch = 4;
+      if (angleId === 'back') {
+        partLabel = `LIVE #${i + 1} · Back Hair`;
+        targetYaw = 180;
+      } else if (angleId === 'top') {
+        partLabel = `LIVE #${i + 1} · Top Crown`;
+        targetYaw = 0; targetPitch = 36;
+      } else if (view.valid && view.isNegSide) {
+        partLabel = `LIVE #${i + 1} · L Cheek & L Ear`;
+        targetYaw = Math.max(-68, view.yawEst || -48);
+      } else if (view.valid && view.isPosSide) {
+        partLabel = `LIVE #${i + 1} · R Cheek & R Ear`;
+        targetYaw = Math.min(68, view.yawEst || 48);
+      } else if (view.valid) {
+        partLabel = `LIVE #${i + 1} · Eyes / Nose / Lips`;
+        targetYaw = Math.max(-18, Math.min(18, view.yawEst || 0));
+      }
+
+      head3d.livePasteLabel = partLabel;
+      head3d.setPose(targetYaw, targetPitch);
+      head3d.buildAtlas(frames, state.analysis);
+      updateStage3dCard();
+      renderLivePartsPanel(true);
+      renderCanvas();
+
+      const pct = 14 + Math.round(((i + 1) / items.length) * 80);
+      setBuildProgress(pct, `${partLabel} (${i + 1}/${items.length})`);
+      await nextFrame();
     } catch {}
-    if (i % 4 === 0) {
-      setBuildProgress(18 + Math.round(((i + 1) / items.length) * 42), `1/4 Analyzing frame ${i + 1}/${items.length}...`);
-    }
   }
+
+  head3d.livePasteLabel = '';
   if (!frames.length) {
     setBuildProgress(100, '');
     showToast('Could not read video frames or photos.');
@@ -914,9 +985,6 @@ async function ingestScanFrames(items) {
   frames.sort((a, b) => (a.analysis.yaw || 0) - (b.analysis.yaw || 0));
   state.scanFrames = frames;
 
-  setBuildProgress(68, '2/4 Computing 3D multi-angle consensus structure...');
-  await new Promise((r) => setTimeout(r, 20));
-  // Compute facial consensus only from front/side frames (skip back/top hair shots!)
   const faceFrames = frames.filter((f) => f.angleId !== 'back' && f.angleId !== 'top');
   const consensus = aggregateScanProfiles(faceFrames.length ? faceFrames : frames);
   if (consensus) {
@@ -925,8 +993,6 @@ async function ingestScanFrames(items) {
     state.selectedStyleId = rec.bestPick.id;
   }
 
-  setBuildProgress(86, '3/4 Stitching 360° photo-copy 3D head atlas...');
-  await new Promise((r) => setTimeout(r, 20));
   head3d.buildAtlas(frames, state.analysis);
   head3d.showAtlas = false;
   head3d.reset();
@@ -946,14 +1012,14 @@ async function ingestScanFrames(items) {
     strip.appendChild(im);
   });
 
-  // STAGE 1 FIRST: Always show BARE 3D Head Model BEFORE applying hair!
   state.mode3d = true;
   state.hairOn3D = false;
   const mid = frames.reduce((b, c, i, a) => Math.abs(c.analysis.yaw || 0) < Math.abs(a[b].analysis.yaw || 0) ? i : b, 0);
   applyScanFrame(mid, true);
 
-  setBuildProgress(100, 'Ready');
+  setBuildProgress(100, 'All parts mapped!');
   updateStage3dCard();
+  renderLivePartsPanel(true);
   renderAllLists();
   renderAnalysisPanel();
   renderCanvas();
@@ -1909,7 +1975,8 @@ function runTimedScan(durationMs = 10000) {
 async function handleVideoUpload(file) {
   if (!file || !file.type.startsWith('video/')) { showToast('Please pick a valid video file.'); return; }
   $('scanModal').hidden = true; stopStream(state.scanStream); state.scanStream = null;
-  setBuildProgress(5, 'Opening video offline & sampling sharp frames...');
+  setBuildProgress(4, 'Loading landmark engine & opening video offline...');
+  await Promise.all([initMediaPipe(), loadCanonicalFaceOBJ()]);
 
   const url = URL.createObjectURL(file);
   try {
@@ -1918,8 +1985,9 @@ async function handleVideoUpload(file) {
     await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = rej; });
 
     const dur = Math.min(Math.max(v.duration || 4, 1), 30);
-    const sampleCount = 24;
-    const candidates = [];
+    const sampleCount = Math.min(28, Math.max(12, Math.round(dur * 2.5)));
+    const buckets = new Map(); // angleBucket -> [{ dataUrl, sharp, score }]
+    const fallbackCands = [];
     const off = document.createElement('canvas');
     off.width = Math.min(720, v.videoWidth || 720);
     off.height = Math.round(((v.videoHeight || 960) / Math.max(1, v.videoWidth || 720)) * off.width);
@@ -1935,16 +2003,41 @@ async function handleVideoUpload(file) {
       });
       cx.drawImage(v, 0, 0, off.width, off.height);
       const sharp = computeFrameSharpness(off);
-      candidates.push({ dataUrl: off.toDataURL('image/jpeg', 0.88), sharp });
-      setBuildProgress(5 + Math.round(((i + 1) / sampleCount) * 12), `Sampling frame ${i + 1}/${sampleCount}...`);
+      const dataUrl = off.toDataURL('image/jpeg', 0.88);
+      let bucket = 'other';
+      let score = sharp;
+      if (isMediaPipeReady()) {
+        try {
+          const mp = enrichAnalysisWithMediaPipe(off, { detected: false, yaw: 0, pitch: 0 });
+          const view = classifyFaceView(mp.landmarks, mp);
+          if (view.valid) {
+            bucket = classifyVideoAngleBucket(view, mp);
+            score = sharp * (0.75 + view.mouthNeutral * 0.15 + Math.min(view.eyeOpenLeft, view.eyeOpenRight) * 0.15);
+          }
+        } catch {}
+      }
+      if (bucket !== 'other') {
+        if (!buckets.has(bucket)) buckets.set(bucket, []);
+        buckets.get(bucket).push({ dataUrl, sharp, score });
+      }
+      fallbackCands.push({ dataUrl, sharp, score });
+      setBuildProgress(4 + Math.round(((i + 1) / sampleCount) * 10), `Scanning video angle ${i + 1}/${sampleCount} (${bucket})...`);
     }
 
-    // Keep the sharpest 14 frames (drops blurry motion frames!)
-    const kept = candidates
-      .sort((a, b) => b.sharp - a.sharp)
-      .slice(0, 14)
-      .map((c) => c.dataUrl);
+    // Keep the sharpest 2 frames per detected angle bucket so ears, cheeks, front, and jaw ALL survive!
+    const kept = [];
+    const bucketOrder = ['front', 'left45', 'right45', 'leftSide', 'rightSide', 'up', 'down'];
+    for (const b of bucketOrder) {
+      const list = buckets.get(b);
+      if (!list?.length) continue;
+      list.sort((a, b2) => b2.score - a.score);
+      for (const c of list.slice(0, b === 'front' ? 2 : 2)) kept.push(c.dataUrl);
+    }
+    if (!kept.length) {
+      fallbackCands.sort((a, b) => b.sharp - a.sharp).slice(0, 12).forEach((c) => kept.push(c.dataUrl));
+    }
 
+    showToast(`Extracted ${kept.length} angle-balanced frames — pasting live!`);
     await ingestScanFrames(kept);
   } catch {
     setBuildProgress(100, '');
@@ -2606,6 +2699,15 @@ function bindEvents() {
   $('btnScan15s').addEventListener('click', () => runTimedScan(15000));
   $('btnUploadVideo').addEventListener('click', () => $('videoUploadInput').click());
   $('btnUploadMultiPhotos').addEventListener('click', () => $('multiPhotoInput').click());
+  $('btn3dLiveVideo')?.addEventListener('click', () => $('videoUploadInput').click());
+  $('btn3dMultiPhotos')?.addEventListener('click', () => $('multiPhotoInput').click());
+  $('btnToggleParts')?.addEventListener('click', () => {
+    const p = $('livePartsPanel');
+    if (!p) return;
+    p.hidden = !p.hidden;
+    $('btnToggleParts').setAttribute('aria-pressed', String(!p.hidden));
+    if (!p.hidden) renderLivePartsPanel(true);
+  });
   $('multiPhotoInput').addEventListener('change', (e) => {
     if (e.target.files?.length) handleMultiPhotoUpload(e.target.files);
     e.target.value = '';

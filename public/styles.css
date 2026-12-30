@@ -244,6 +244,27 @@ body.focus-mode .panel-section, body.focus-mode .quick-strip { display: none; }
 .stage3d-actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .face3d-props-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .stage3d-cta { font-weight: 700; padding: 6px 12px; }
+.live-parts-panel {
+  border: 1px solid var(--border); border-radius: 12px; padding: 8px 9px;
+  background: var(--bg); display: flex; flex-direction: column; gap: 7px;
+}
+.live-parts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ink); }
+.live-swatches { display: flex; gap: 6px; }
+.swatch-pill {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600;
+  color: var(--muted); padding: 2px 7px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border);
+}
+.swatch-pill i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.18); background: #c09070; }
+.live-parts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.part-tile {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px;
+  border-radius: 9px; background: var(--surface); border: 1px solid var(--border); font-size: 9.5px; text-align: center;
+}
+.part-tile.locked { border-color: #2f9e66; }
+.part-tile img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 6px; background: #dfd7cc; }
+.part-tile strong { font-size: 9.5px; line-height: 1.1; color: var(--ink); white-space: nowrap; }
+.part-tile span { font-size: 8.5px; color: var(--muted); line-height: 1.1; }
+.part-tile.locked span { color: #207d4f; font-weight: 700; }
 
 /* 3D Scan Scrubber */
 .scan-bar {

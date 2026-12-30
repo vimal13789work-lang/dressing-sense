@@ -33,6 +33,7 @@ import {
   buildVerifiedEarTextures,
   estimateDefaultHairProfile,
   validateOptionalHairPhoto,
+  extractPartPreviews,
 } from './face-part-mapper.js';
 
 const EXTRA_CAPS = [
@@ -91,6 +92,8 @@ export class OfflineHead3D {
     this.hairTex = null;
     this.hairTexKey = '';
     this.partReport = null;
+    this.partPreviews = null;
+    this.livePasteLabel = '';
 
     this.initWebGL();
     // Kick off 45 KB official canonical head OBJ load immediately (100% offline)
@@ -260,6 +263,9 @@ export class OfflineHead3D {
     this.showAtlas = false;
     this.hasCanonicalFace = false;
     this.hasHairSuppressedTex = false;
+    this.partReport = null;
+    this.partPreviews = null;
+    this.livePasteLabel = '';
   }
 
   exportOBJ() {
@@ -497,6 +503,13 @@ export class OfflineHead3D {
             rightEarConf: earTextures.posEar.confidence,
             hairSource: backFrame || topFrame ? 'photo+auto' : hairProfile.source,
           };
+          this.partPreviews = extractPartPreviews(
+            baked.picks,
+            earTextures,
+            baked.canvas,
+            skinHex,
+            hairProfile
+          );
 
           if (this.faceTexNoHair) {
             try {
@@ -672,6 +685,19 @@ export class OfflineHead3D {
     ctx.fillStyle = '#fff';
     ctx.fillText(label, cw - lw - 5, 41);
     ctx.restore();
+
+    if (this.livePasteLabel) {
+      ctx.save();
+      ctx.font = '700 17px system-ui, sans-serif';
+      const plw = ctx.measureText(this.livePasteLabel).width + 44;
+      ctx.fillStyle = 'rgba(20, 90, 56, 0.90)';
+      ctx.beginPath(); ctx.roundRect(18, 18, plw, 38, 999); ctx.fill();
+      ctx.fillStyle = '#7dffb2';
+      ctx.beginPath(); ctx.arc(36, 37, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.fillText(this.livePasteLabel, 49, 43);
+      ctx.restore();
+    }
   }
 
   renderWebGL(dstCtx, cw, ch, state, hairCanvas, showHair, analysis) {
@@ -681,7 +707,8 @@ export class OfflineHead3D {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // Keep alpha = 1.0 over opaque bust so feathered face edges never let the pale backdrop bleed through!
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     const aspect = cw / ch;
     const zMul = Math.max(0.65, Math.min(1.85, this.zoom));

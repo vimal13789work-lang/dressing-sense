@@ -688,6 +688,89 @@ export function validateOptionalHairPhoto(frame) {
   }
 }
 
+/**
+ * Classifies a frame into an angle bucket so video extraction ALWAYS keeps the
+ * sharpest best frame from EVERY angle (front, 45°, side/ears, up/down) rather
+ * than dropping softer side-profile ear shots!
+ */
+export function classifyVideoAngleBucket(view, analysis = {}) {
+  if (!view?.valid) return 'other';
+  const pitch = Number(analysis.pitch) || 0;
+  if (view.noseOffset >= 0.30) return 'leftSide';
+  if (view.noseOffset <= -0.30) return 'rightSide';
+  if (view.isNegSide) return 'left45';
+  if (view.isPosSide) return 'right45';
+  if (pitch >= 10) return 'up';
+  if (pitch <= -10) return 'down';
+  return 'front';
+}
+
+/**
+ * Generates crisp 72×72 thumbnail previews for every anatomical part pasted onto
+ * the 3D dummy head so the user can see live in real time exactly which pixels
+ * came from their video/photos for each body part!
+ */
+export function extractPartPreviews(picks, earTextures, canonFaceCanvas, skinHex = '#be8d6c', hairProfile = null) {
+  const cropUV = (srcCanvas, u0, v0, u1, v1) => {
+    if (!srcCanvas) return '';
+    try {
+      const c = document.createElement('canvas');
+      c.width = 72;
+      c.height = 72;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = skinHex;
+      ctx.fillRect(0, 0, 72, 72);
+      const sw = srcCanvas.width || 1024;
+      const sh = srcCanvas.height || 1024;
+      const sx = Math.max(0, u0 * sw);
+      const sy = Math.max(0, v0 * sh);
+      const cw = Math.max(16, (u1 - u0) * sw);
+      const ch = Math.max(16, (v1 - v0) * sh);
+      ctx.drawImage(srcCanvas, sx, sy, cw, ch, 0, 0, 72, 72);
+      return c.toDataURL('image/jpeg', 0.82);
+    } catch {
+      return '';
+    }
+  };
+
+  const fIdx = (entry) => {
+    const n = entry?.frame?.frameIdx;
+    return typeof n === 'number' ? `#${n + 1}` : 'Photo';
+  };
+
+  const parts = [
+    { id: 'forehead', label: 'Forehead', status: picks?.forehead ? 'locked' : 'base', source: fIdx(picks?.forehead), dataUrl: cropUV(canonFaceCanvas, 0.24, 0.08, 0.76, 0.30) },
+    { id: 'eyeBrowL', label: 'L Eye', status: picks?.eyeBrowL ? 'locked' : 'base', source: fIdx(picks?.eyeBrowL), dataUrl: cropUV(canonFaceCanvas, 0.16, 0.28, 0.48, 0.48) },
+    { id: 'eyeBrowR', label: 'R Eye', status: picks?.eyeBrowR ? 'locked' : 'base', source: fIdx(picks?.eyeBrowR), dataUrl: cropUV(canonFaceCanvas, 0.52, 0.28, 0.84, 0.48) },
+    { id: 'nose', label: 'Nose', status: picks?.nose ? 'locked' : 'base', source: fIdx(picks?.nose), dataUrl: cropUV(canonFaceCanvas, 0.36, 0.34, 0.64, 0.64) },
+    { id: 'mouth', label: 'Lips', status: picks?.mouth ? 'locked' : 'base', source: fIdx(picks?.mouth), dataUrl: cropUV(canonFaceCanvas, 0.30, 0.60, 0.70, 0.82) },
+    { id: 'cheekJawL', label: 'L Cheek', status: picks?.sideNeg ? 'locked' : (picks?.primary ? 'front' : 'base'), source: fIdx(picks?.sideNeg || picks?.primary), dataUrl: cropUV(canonFaceCanvas, 0.04, 0.44, 0.38, 0.76) },
+    { id: 'cheekJawR', label: 'R Cheek', status: picks?.sidePos ? 'locked' : (picks?.primary ? 'front' : 'base'), source: fIdx(picks?.sidePos || picks?.primary), dataUrl: cropUV(canonFaceCanvas, 0.62, 0.44, 0.96, 0.76) },
+    { id: 'chin', label: 'Chin', status: picks?.chin ? 'locked' : 'base', source: fIdx(picks?.chin), dataUrl: cropUV(canonFaceCanvas, 0.30, 0.74, 0.70, 0.96) },
+    {
+      id: 'leftEar',
+      label: 'L Ear',
+      status: earTextures?.negEar?.verified ? 'locked' : 'base',
+      source: earTextures?.negEar?.verified ? `${earTextures.negEar.confidence}%` : '3D Base',
+      dataUrl: cropUV(earTextures?.negEar?.canvas, 0.05, 0.05, 0.95, 0.95),
+    },
+    {
+      id: 'rightEar',
+      label: 'R Ear',
+      status: earTextures?.posEar?.verified ? 'locked' : 'base',
+      source: earTextures?.posEar?.verified ? `${earTextures.posEar.confidence}%` : '3D Base',
+      dataUrl: cropUV(earTextures?.posEar?.canvas, 0.05, 0.05, 0.95, 0.95),
+    },
+  ];
+
+  return {
+    parts,
+    skinHex,
+    hairHex: hairProfile?.hairHex || '#1e1916',
+    hairSource: hairProfile?.source || 'auto',
+  };
+}
+
 /* ---------- Small Drawing & Color Helpers ---------- */
 function drawTexturedTri(ctx, img, sx0, sy0, sx1, sy1, sx2, sy2, dx0, dy0, dx1, dy1, dx2, dy2) {
   const denom = (sx1 - sx0) * (sy2 - sy0) - (sx2 - sx0) * (sy1 - sy0);

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dressing-sense-offline-v22';
+const CACHE_NAME = 'dressing-sense-offline-v24';
 const PRECACHE = [
   '/',
   '/index.html',

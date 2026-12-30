@@ -141,6 +141,16 @@
           <div class="build3d-bar"><i id="build3dBarFill"></i></div>
           <span id="build3dStepText">Analyzing frames offline...</span>
         </div>
+        <div class="live-parts-panel" id="livePartsPanel" hidden>
+          <div class="live-parts-head">
+            <strong>Detected Parts on Dummy Head</strong>
+            <div class="live-swatches">
+              <span class="swatch-pill"><i id="swatchSkin"></i>Skin</span>
+              <span class="swatch-pill"><i id="swatchHair"></i>Hair</span>
+            </div>
+          </div>
+          <div class="live-parts-grid" id="livePartsGrid"></div>
+        </div>
         <div class="face3d-props-row manual-3d" id="face3dPropsRow">
           <span class="det-chip" id="f3dIdCode">CAD-OVL</span>
           <span class="det-chip" id="f3dSummary">Oval · W 100% · H 100%</span>
@@ -164,6 +174,9 @@
         </div>
         <div class="stage3d-actions" id="stage3dActions">
           <button type="button" class="mini-chip mini-chip-accent stage3d-cta" id="btnApplyHair3d">Step 2: Apply Hair on 3D →</button>
+          <button type="button" class="mini-chip" id="btn3dLiveVideo">Live Video</button>
+          <button type="button" class="mini-chip" id="btn3dMultiPhotos">Multi Photos</button>
+          <button type="button" class="mini-chip" id="btnToggleParts" aria-pressed="false">Parts</button>
           <button type="button" class="mini-chip" id="btnToggleManual3d" aria-expanded="false">Manual 3D ▾</button>
           <button type="button" class="mini-chip manual-3d" id="btnToggleAtlas" aria-pressed="false">Show Atlas</button>
           <button type="button" class="mini-chip manual-3d" id="btn3dWire" aria-pressed="false">Wireframe</button>
