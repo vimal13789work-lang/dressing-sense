@@ -204,8 +204,8 @@ export class OfflineHead3D {
       this.bustBuffers = buildStandardHeadBust(gl, defaultMorph, 48, false);
       this.leftEarBuffers = buildSculptedEarMesh(gl, defaultMorph, -1);
       this.rightEarBuffers = buildSculptedEarMesh(gl, defaultMorph, 1);
-      this.hairInnerBuffers = buildStandardHairShell(gl, defaultMorph, 1.045);
-      this.hairBuffers = buildStandardHairShell(gl, defaultMorph, 1.09);
+      this.hairInnerBuffers = buildStandardHairShell(gl, defaultMorph, 1.032);
+      this.hairBuffers = buildStandardHairShell(gl, defaultMorph, 1.068);
       this.gridBuffers = buildCADFloorGrid(gl, -1.62, 2.5, 10);
       this.glReady = true;
     } catch (err) {
@@ -486,8 +486,8 @@ export class OfflineHead3D {
       this.rightEarBuffers = buildSculptedEarMesh(this.gl, this.cadMorph, 1);
       this.headDims = measureHeadBustDimensions(this.cadMorph);
       this.hairMeshKey = '';
-      this.hairInnerBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.042);
-      this.hairBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.088);
+      this.hairInnerBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.032);
+      this.hairBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.068);
 
       // Extract & strictly verify ears (falls back cleanly to sculpted skin-tone ear if unverified!)
       const earTextures = buildVerifiedEarTextures(classified, skinHex);
@@ -874,8 +874,8 @@ export class OfflineHead3D {
       const profile = getStyleHair3DProfile(styleObj || state.selectedStyleId);
       const meshKey = `${state.selectedStyleId}|${this.cadMorph?.idCode || 'STD'}|${(this.cadMorph?.widthMul || 1).toFixed(2)}|${(this.cadMorph?.foreheadScale || 1).toFixed(2)}`;
       if (this.hairMeshKey !== meshKey) {
-        this.hairInnerBuffers = buildStandardHairShell(gl, this.cadMorph, 1.042, 48, profile);
-        this.hairBuffers = buildStandardHairShell(gl, this.cadMorph, 1.088, 48, profile);
+        this.hairInnerBuffers = buildStandardHairShell(gl, this.cadMorph, 1.032, 48, profile);
+        this.hairBuffers = buildStandardHairShell(gl, this.cadMorph, 1.068, 48, profile);
         this.hairMeshKey = meshKey;
       }
       const a = state.adjust || {};
