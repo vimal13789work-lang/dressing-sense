@@ -121,6 +121,13 @@
           <button type="button" id="btnDoneBrush">Done</button>
         </div>
 
+        <!-- Hidden-by-default Live Camera PiP (shown ONLY when user clicks Show Video!) -->
+        <div class="live-cam-pip" id="liveCamPip" hidden>
+          <video id="liveBuildVideo" autoplay playsinline muted></video>
+          <canvas id="liveBuildOverlay"></canvas>
+          <span class="live-cam-tag">LIVE CAM</span>
+        </div>
+
         <div class="canvas-error-banner" id="stageError" role="alert" hidden></div>
         <div class="canvas-hint" id="canvasHint" data-i18n="touchHint">1-finger drag · Pinch zoom · Double-tap reset</div>
       </div>
@@ -130,6 +137,13 @@
 
       <!-- 2-Stage Offline 3D Head Builder Card -->
       <div class="stage3d-card" id="stage3dCard" hidden>
+        <div class="live-build-bar" id="liveBuildBar">
+          <button type="button" class="mini-chip live-rec-btn" id="btnLiveBuildStart">● Start Recording</button>
+          <button type="button" class="mini-chip" id="btnToggleLiveVideo" aria-pressed="false" hidden>Show Video</button>
+          <button type="button" class="mini-chip" id="btnLiveBuildFlip" title="Flip Front / Rear Camera" hidden>⇄</button>
+          <button type="button" class="mini-chip" id="btnLiveBuildReset" title="Reset captured parts" hidden>↺ Reset</button>
+        </div>
+        <div class="live-build-alert" id="liveBuildAlert" role="alert" hidden></div>
         <div class="stage3d-head">
           <div>
             <strong id="stage3dTitle">Step 1: Bare 3D Head Model Ready</strong>
@@ -694,7 +708,7 @@
       <!-- Clean Primary Action Dock (1-Video Default!) -->
       <div class="scan-dock">
         <div class="scan-dock-row">
-          <button type="button" class="btn-build-3d scan-btn-onevideo" id="btnOneVideoStart">▶ Start 1-Video Scan</button>
+          <button type="button" class="btn-build-3d scan-btn-onevideo" id="btnOneVideoStart">● Start Recording (Live)</button>
           <button type="button" class="scan-btn-shutter" id="btnOneVideoUpload" title="Upload an existing video">
             <span>⬆</span>
             <span>Video</span>

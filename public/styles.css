@@ -284,6 +284,36 @@ body.focus-mode .panel-section, body.focus-mode .quick-strip { display: none; }
 .scan-btn-onevideo { flex: 2; font-size: 14px; font-weight: 700; padding: 10px 14px; }
 .scan-dock-row .scan-btn-shutter { flex: 0 0 auto; padding: 10px 14px; }
 .scan-manual-row { margin-top: 6px; }
+.live-cam-pip {
+  position: absolute; top: 12px; left: 12px; width: 124px; aspect-ratio: 3 / 4;
+  border-radius: 12px; overflow: hidden; z-index: 12; background: #141210;
+  border: 2px solid #2f9e66; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.live-cam-pip video, .live-cam-pip canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+}
+.live-cam-pip canvas { pointer-events: none; z-index: 2; }
+.live-cam-tag {
+  position: absolute; bottom: 5px; left: 5px; z-index: 3;
+  font-size: 9px; font-weight: 800; letter-spacing: 0.04em;
+  padding: 2px 6px; border-radius: 999px; background: rgba(20, 90, 56, 0.88); color: #7dffb2;
+}
+.live-build-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.live-rec-btn {
+  background: #c93b32; color: #fff; border-color: #a82c24; font-weight: 700; padding: 6px 12px;
+}
+.live-rec-btn.active {
+  background: #1c7d4d; border-color: #16663f; color: #fff;
+}
+.live-build-alert {
+  font-size: 11px; color: #8c2d25; background: #fdeceb; border: 1px solid #f4c2be;
+  padding: 6px 9px; border-radius: 9px;
+}
+[data-theme="dark"] .live-build-alert {
+  color: #ffb8b2; background: rgba(180, 50, 40, 0.18); border-color: rgba(235, 110, 100, 0.35);
+}
 
 /* 3D Scan Scrubber */
 .scan-bar {

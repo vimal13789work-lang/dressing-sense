@@ -7,7 +7,7 @@ import { initMediaPipe, isMediaPipeReady, enrichAnalysisWithMediaPipe } from './
 import { StudioRenderer } from './renderer.js';
 import { OfflineHead3D } from './head3d.js';
 import { loadCanonicalFaceOBJ } from './cad-head-engine.js';
-import { classifyFaceView, classifyVideoAngleBucket } from './face-part-mapper.js';
+import { classifyFaceView, classifyVideoAngleBucket, scoreLivePartCandidates } from './face-part-mapper.js';
 import { runRecommendationEngine, aggregateScanProfiles } from './recommendation-engine.js';
 import { AUTO_CATEGORIES, AUTO_OCCASIONS, AUTO_FEATURES, computeAutoPilot } from './auto-studio.js';
 import { initProSuite } from './pro-ui.js';
@@ -870,6 +870,8 @@ function clearScan() {
 }
 function exit3dMode() {
   stop3dSpin();
+  stopLiveBuild(false);
+  setLiveBuildAlert('');
   head3d.showAtlas = false;
   state.mode3d = false;
   state.hairOn3D = false;
@@ -1963,6 +1965,315 @@ function drawLiveCameraParts(overlay, landmarks, view) {
   if (view?.isPosSide) drawTag('R Ear', pt(454).x + 18, pt(454).y, '#ffd166');
 }
 
+/* ---------- Continuous Live Hidden-Camera → 3D Dummy-Head Builder ---------- */
+const liveBuild = {
+  active: false,
+  showVideo: false,
+  facing: 'user',
+  stream: null,
+  timer: null,
+  busy: false,
+  bestScores: {},
+  bestFrames: {},
+  frameCounter: 0,
+};
+
+function setLiveBuildAlert(msg = '') {
+  const el = $('liveBuildAlert');
+  if (!el) return;
+  el.textContent = msg;
+  el.hidden = !msg;
+}
+
+function syncLiveBuildUI() {
+  const startBtn = $('btnLiveBuildStart');
+  const vidBtn = $('btnToggleLiveVideo');
+  const flipBtn = $('btnLiveBuildFlip');
+  const resetBtn = $('btnLiveBuildReset');
+  const pip = $('liveCamPip');
+  const video = $('liveBuildVideo');
+
+  if (startBtn) {
+    startBtn.classList.toggle('active', liveBuild.active);
+    startBtn.textContent = liveBuild.active ? '■ Done / Lock Model' : '● Start Recording';
+  }
+  if (vidBtn) {
+    vidBtn.hidden = !liveBuild.active;
+    vidBtn.setAttribute('aria-pressed', String(liveBuild.showVideo));
+    vidBtn.textContent = liveBuild.showVideo ? 'Hide Video' : 'Show Video';
+  }
+  if (flipBtn) flipBtn.hidden = !liveBuild.active;
+  if (resetBtn) resetBtn.hidden = !liveBuild.active && !Object.keys(liveBuild.bestFrames).length;
+  if (pip) pip.hidden = !(liveBuild.active && liveBuild.showVideo);
+  if (video) video.style.transform = liveBuild.facing === 'user' ? 'scaleX(-1)' : 'none';
+}
+
+function getLiveUniqueFrames() {
+  const seen = new Set();
+  const out = [];
+  for (const f of Object.values(liveBuild.bestFrames)) {
+    if (!f || seen.has(f)) continue;
+    seen.add(f);
+    out.push(f);
+  }
+  return out;
+}
+
+function stopLiveBuild(lock = true) {
+  if (liveBuild.timer) {
+    clearInterval(liveBuild.timer);
+    liveBuild.timer = null;
+  }
+  stopStream(liveBuild.stream);
+  liveBuild.stream = null;
+  liveBuild.active = false;
+  liveBuild.busy = false;
+  liveBuild.showVideo = false;
+  const video = $('liveBuildVideo');
+  if (video) video.srcObject = null;
+  const ov = $('liveBuildOverlay');
+  if (ov) ov.getContext('2d')?.clearRect(0, 0, ov.width, ov.height);
+
+  head3d.livePasteLabel = '';
+  syncLiveBuildUI();
+
+  if (lock) {
+    const unique = getLiveUniqueFrames();
+    const lockedCount = Object.keys(liveBuild.bestScores).length;
+    if (unique.length) {
+      state.scanFrames = [...unique].sort((a, b) => (a.analysis.yaw || 0) - (b.analysis.yaw || 0));
+      const consensus = aggregateScanProfiles(unique) || state.analysis;
+      state.analysis = consensus;
+      head3d.buildAtlas(state.scanFrames, state.analysis);
+    }
+    head3d.reset();
+    updateStage3dCard();
+    renderLivePartsPanel(true);
+    renderCanvas();
+    if (lockedCount > 0) {
+      showToast(state.lang === 'hi'
+        ? `मॉडल लॉक हुआ! ${lockedCount}/10 पार्ट्स लाइव चिपके।`
+        : `Model locked! ${lockedCount}/10 parts pasted live.`);
+    }
+  }
+}
+
+function resetLiveBuildParts() {
+  liveBuild.bestScores = {};
+  liveBuild.bestFrames = {};
+  liveBuild.frameCounter = 0;
+  setLiveBuildAlert('');
+  head3d.livePasteLabel = liveBuild.active ? 'LIVE · Scanning…' : '';
+  if (state.baseImage && state.analysis && !liveBuild.active) {
+    head3d.buildAtlas([{ image: state.baseImage, analysis: state.analysis }], state.analysis);
+  }
+  renderLivePartsPanel(true);
+  renderCanvas();
+  syncLiveBuildUI();
+  showToast('Live part slots cleared — turn head slowly!');
+}
+
+function toggleLiveBuildVideo() {
+  if (!liveBuild.active) return;
+  liveBuild.showVideo = !liveBuild.showVideo;
+  syncLiveBuildUI();
+}
+
+async function flipLiveBuildCamera() {
+  if (!liveBuild.active) return;
+  liveBuild.facing = liveBuild.facing === 'user' ? 'environment' : 'user';
+  stopStream(liveBuild.stream);
+  liveBuild.stream = null;
+  syncLiveBuildUI();
+  try {
+    liveBuild.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: liveBuild.facing }, width: { ideal: 640 }, height: { ideal: 854 } },
+      audio: false,
+    });
+    const v = $('liveBuildVideo');
+    if (v) v.srcObject = liveBuild.stream;
+    setLiveBuildAlert('');
+  } catch (e) {
+    liveBuild.facing = liveBuild.facing === 'user' ? 'environment' : 'user';
+    setLiveBuildAlert(`Camera switch unavailable (${e.name}).`);
+    syncLiveBuildUI();
+  }
+}
+
+async function startLiveBuild() {
+  if (liveBuild.active) {
+    stopLiveBuild(true);
+    return;
+  }
+
+  try {
+    // Close scan modal if open & immediately open the 3D card!
+    stopScanAll();
+    if ($('scanModal')) $('scanModal').hidden = true;
+    stopStream(state.scanStream);
+    state.scanStream = null;
+    setLiveBuildAlert('');
+
+    state.mode3d = true;
+    state.hairOn3D = false;
+    head3d.showAtlas = false;
+    head3d.livePasteLabel = 'LIVE · Loading AI…';
+    if ($('stage3dCard')) $('stage3dCard').hidden = false;
+    if ($('livePartsPanel')) $('livePartsPanel').hidden = false;
+    updateStage3dCard();
+
+    await Promise.all([initMediaPipe(), loadCanonicalFaceOBJ()]);
+
+    // Build the bare 3D dummy head & initial part tiles immediately even when
+    // launched straight from the 3D Scan modal before clicking "3D Model"!
+    if (state.baseImage && state.analysis) {
+      if (isMediaPipeReady() && state.analysis.engine !== 'mediapipe-478' && !state.scanFrames.length) {
+        state.analysis = enrichAnalysisWithMediaPipe(state.baseImage, state.analysis);
+        head3d.clearAtlas();
+      }
+      if (!head3d.atlasCanvas || !head3d.partPreviews) {
+        const seedFrames = state.scanFrames.length
+          ? state.scanFrames
+          : [{ image: state.baseImage, analysis: state.analysis }];
+        head3d.buildAtlas(seedFrames, state.analysis);
+      }
+      head3d.reset();
+      updateStage3dCard();
+      renderLivePartsPanel(true);
+      renderCanvas();
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      head3d.livePasteLabel = '';
+      setLiveBuildAlert('Camera unavailable in this browser. Use Live Video or Multi Photos instead.');
+      renderCanvas();
+      syncLiveBuildUI();
+      return;
+    }
+
+    try {
+      liveBuild.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: liveBuild.facing }, width: { ideal: 640 }, height: { ideal: 854 } },
+        audio: false,
+      });
+    } catch (e) {
+      head3d.livePasteLabel = '';
+      setLiveBuildAlert(`Camera unavailable (${e.name}). Allow camera access or use Live Video / Multi Photos.`);
+      renderCanvas();
+      syncLiveBuildUI();
+      return;
+    }
+  } catch (err) {
+    head3d.livePasteLabel = '';
+    setLiveBuildAlert(`Live build init error: ${err?.message || err}`);
+    console.error('startLiveBuild error:', err);
+    syncLiveBuildUI();
+    return;
+  }
+
+  const video = $('liveBuildVideo');
+  if (video) video.srcObject = liveBuild.stream;
+
+  liveBuild.active = true;
+  liveBuild.showVideo = false; // HIDDEN by default until user clicks Show Video!
+  liveBuild.busy = false;
+  head3d.livePasteLabel = 'LIVE · Look straight, left, right';
+  syncLiveBuildUI();
+  renderCanvas();
+
+  const off = document.createElement('canvas');
+  const partNice = {
+    forehead: 'Forehead', eyeBrowL: 'L Eye', eyeBrowR: 'R Eye',
+    nose: 'Nose', mouth: 'Lips', cheekJawL: 'L Cheek', cheekJawR: 'R Cheek',
+    chin: 'Chin', leftEar: 'L Ear', rightEar: 'R Ear',
+  };
+
+  liveBuild.timer = setInterval(async () => {
+    if (!liveBuild.active || liveBuild.busy || !video || !video.videoWidth || !isMediaPipeReady()) return;
+    liveBuild.busy = true;
+    try {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      off.width = Math.min(480, vw);
+      off.height = Math.round((vh / Math.max(1, vw)) * off.width);
+      const cx = off.getContext('2d');
+      cx.save();
+      if (liveBuild.facing === 'user') {
+        cx.translate(off.width, 0);
+        cx.scale(-1, 1);
+      }
+      cx.drawImage(video, 0, 0, off.width, off.height);
+      cx.restore();
+
+      const sharp = computeFrameSharpness(off);
+      const rawAn = analyzeFaceOffline(off, null);
+      const mp = enrichAnalysisWithMediaPipe(off, rawAn);
+      const view = classifyFaceView(mp.landmarks, mp);
+
+      // Update optional live PiP overlay ONLY when user toggled Show Video ON
+      if (liveBuild.showVideo) {
+        drawLiveCameraParts($('liveBuildOverlay'), mp.landmarks, view);
+      }
+      if (!view.valid) {
+        liveBuild.busy = false;
+        return;
+      }
+
+      const partScores = scoreLivePartCandidates(view, mp, sharp);
+      const upgraded = [];
+      for (const [partId, sc] of Object.entries(partScores)) {
+        const prev = liveBuild.bestScores[partId] || 0;
+        if (prev === 0 || sc >= prev + 4) {
+          upgraded.push({ partId, sc });
+        }
+      }
+
+      // Only re-bake the 1024×1024 dummy head texture when a part ACTUALLY improves!
+      if (upgraded.length) {
+        liveBuild.frameCounter++;
+        const dataUrl = off.toDataURL('image/jpeg', 0.88);
+        const img = await loadImage(dataUrl);
+        const frameObj = {
+          dataUrl,
+          image: img,
+          analysis: mp,
+          angleId: view.isNegSide ? 'left45' : view.isPosSide ? 'right45' : 'front',
+          frameIdx: liveBuild.frameCounter - 1,
+          view,
+        };
+        for (const u of upgraded) {
+          liveBuild.bestScores[u.partId] = u.sc;
+          liveBuild.bestFrames[u.partId] = frameObj;
+        }
+        state.baseImage = img;
+
+        const unique = getLiveUniqueFrames();
+        const consensus = aggregateScanProfiles(unique) || mp;
+        state.analysis = consensus;
+
+        // Smoothly rotate dummy head toward the side currently being pasted
+        const targetYaw = view.isNegSide
+          ? Math.max(-68, view.yawEst || -46)
+          : view.isPosSide
+            ? Math.min(68, view.yawEst || 46)
+            : Math.max(-18, Math.min(18, view.yawEst || 0));
+        const targetPitch = Math.max(-18, Math.min(20, (mp.pitch || 0) * 0.4 + 4));
+        const topUp = upgraded.sort((a, b) => b.sc - a.sc)[0];
+        const lockedTotal = Object.keys(liveBuild.bestScores).length;
+
+        head3d.livePasteLabel = `LIVE · ${partNice[topUp.partId] || topUp.partId} ${topUp.sc}% (${lockedTotal}/10)`;
+        head3d.setPose(targetYaw, targetPitch);
+        head3d.buildAtlas(unique, state.analysis);
+        updateStage3dCard();
+        renderLivePartsPanel(true);
+        renderCanvas();
+        syncLiveBuildUI();
+      }
+    } catch {}
+    liveBuild.busy = false;
+  }, 320);
+}
+
 async function runSimpleOneVideoScan(durationMs = 9000) {
   if (!state.scanStream || !$('scanVideo').videoWidth) {
     showToast('Camera unavailable — tap Video button to upload a video!');
@@ -2838,7 +3149,11 @@ function bindEvents() {
   $('btnScanMode8')?.addEventListener('click', () => switchScanMode('full8'));
   $('btnScanMode5')?.addEventListener('click', () => switchScanMode('quick5'));
   $('btnFlipScanCam')?.addEventListener('click', flipScanCamera);
-  $('btnOneVideoStart')?.addEventListener('click', () => runSimpleOneVideoScan(9000));
+  $('btnOneVideoStart')?.addEventListener('click', () => startLiveBuild());
+  $('btnLiveBuildStart')?.addEventListener('click', () => startLiveBuild());
+  $('btnToggleLiveVideo')?.addEventListener('click', () => toggleLiveBuildVideo());
+  $('btnLiveBuildFlip')?.addEventListener('click', () => flipLiveBuildCamera());
+  $('btnLiveBuildReset')?.addEventListener('click', () => resetLiveBuildParts());
   $('btnOneVideoUpload')?.addEventListener('click', () => $('videoUploadInput').click());
   $('btnToggleScanMore')?.addEventListener('click', () => {
     const d = $('scanMoreDrawer');

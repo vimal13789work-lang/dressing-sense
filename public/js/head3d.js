@@ -962,11 +962,25 @@ function mat4Mul(a, b) {
 }
 function mat3FromMat4(m) { return new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]); }
 function shadeHex(hex, delta) {
-  const clean = (hex || '#be8d6c').replace('#', '');
-  const r = Math.max(0, Math.min(255, parseInt(clean.slice(0, 2), 16) + delta));
-  const g = Math.max(0, Math.min(255, parseInt(clean.slice(2, 4), 16) + delta));
-  const b = Math.max(0, Math.min(255, parseInt(clean.slice(4, 6), 16) + delta));
-  return `rgb(${r},${g},${b})`;
+  const s = String(hex || '#be8d6c').trim();
+  let r = 190, g = 141, b = 108;
+  const rgbMatch = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (rgbMatch) {
+    r = Number(rgbMatch[1]);
+    g = Number(rgbMatch[2]);
+    b = Number(rgbMatch[3]);
+  } else {
+    const clean = s.replace('#', '');
+    if (clean.length >= 6) {
+      const pr = parseInt(clean.slice(0, 2), 16);
+      const pg = parseInt(clean.slice(2, 4), 16);
+      const pb = parseInt(clean.slice(4, 6), 16);
+      if (Number.isFinite(pr) && Number.isFinite(pg) && Number.isFinite(pb)) {
+        r = pr; g = pg; b = pb;
+      }
+    }
+  }
+  return rgbToHex(r + delta, g + delta, b + delta);
 }
 function rgbToHex(r, g, b) {
   const h = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');

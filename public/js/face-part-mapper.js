@@ -747,6 +747,50 @@ export function measurePartProportions(landmarks) {
 }
 
 /**
+ * Scores each of the 10 anatomical body parts [0..100] for a live camera frame.
+ * Returns only parts clearly visible at the current head angle so continuous
+ * live scanning NEVER overwrites a sharp eye/nose/lip/ear with a blurry or bad-angle frame!
+ */
+export function scoreLivePartCandidates(view, analysis = {}, sharpness = 12) {
+  if (!view?.valid) return {};
+  const sharpN = clamp((Number(sharpness) || 10) / 22, 0.25, 1.0);
+  const absOff = Math.abs(view.noseOffset || 0);
+  const pitch = Number(analysis.pitch) || 0;
+  const pitchOk = clamp(1 - Math.abs(pitch) / 38, 0.2, 1.0);
+  const frontness = clamp(1 - absOff * 2.8, 0, 1);
+
+  const scores = {};
+  if (absOff <= 0.24) {
+    scores.forehead = Math.round(100 * sharpN * (0.55 + frontness * 0.45) * pitchOk);
+    scores.nose = Math.round(100 * sharpN * (0.35 + frontness * 0.65) * pitchOk);
+    scores.mouth = Math.round(100 * sharpN * (0.30 + frontness * 0.45 + (view.mouthNeutral || 0.5) * 0.25));
+    scores.chin = Math.round(100 * sharpN * (0.45 + frontness * 0.40 + clamp(pitch / 22, 0, 0.15)));
+  }
+  if (view.noseOffset >= -0.22 && view.noseOffset <= 0.30) {
+    scores.eyeBrowL = Math.round(100 * sharpN * (0.25 + frontness * 0.35 + (view.eyeOpenLeft || 0.5) * 0.40));
+  }
+  if (view.noseOffset <= 0.22 && view.noseOffset >= -0.30) {
+    scores.eyeBrowR = Math.round(100 * sharpN * (0.25 + frontness * 0.35 + (view.eyeOpenRight || 0.5) * 0.40));
+  }
+  if (view.isNegSide) {
+    const sideFit = clamp(1 - Math.abs(view.noseOffset - 0.32) * 2.5, 0.3, 1.0);
+    scores.cheekJawL = Math.round(100 * sharpN * sideFit);
+    if (view.noseOffset >= 0.22) scores.leftEar = Math.round(100 * sharpN * sideFit);
+  }
+  if (view.isPosSide) {
+    const sideFit = clamp(1 - Math.abs(view.noseOffset + 0.32) * 2.5, 0.3, 1.0);
+    scores.cheekJawR = Math.round(100 * sharpN * sideFit);
+    if (view.noseOffset <= -0.22) scores.rightEar = Math.round(100 * sharpN * sideFit);
+  }
+  if (view.isFront) {
+    // Allow front frame to seed cheeks softly until a true side profile arrives
+    scores.cheekJawL = Math.max(scores.cheekJawL || 0, Math.round(45 * sharpN * frontness));
+    scores.cheekJawR = Math.max(scores.cheekJawR || 0, Math.round(45 * sharpN * frontness));
+  }
+  return scores;
+}
+
+/**
  * Generates crisp 72×72 thumbnail previews for every anatomical part pasted onto
  * the 3D dummy head so the user can see live in real time exactly which pixels
  * came from their video/photos for each body part!
