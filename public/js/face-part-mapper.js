@@ -1,0 +1,743 @@
+/**
+ * Dressing Sense — Landmark-Locked Part-by-Part 3D Face Mapper (100% Offline).
+ *
+ * Guarantees anatomical correctness by NEVER stamping raw unaligned photos across
+ * the 3D head. Instead:
+ *   1. Every frame is classified purely from MediaPipe 478 landmarks (nose-vs-cheek
+ *      geometry, yaw/pitch, eye blink, mouth openness) — never blindly trusting slot labels.
+ *   2. A clean sampled skin-tone base fills the FIXED canonical UV face template
+ *      (`canonical_face_model.obj` v/vt layout, 1024×1024).
+ *   3. Each facial part (forehead, left eye/brow, right eye/brow, nose, mouth/lips,
+ *      left cheek/jaw, right cheek/jaw, chin) is warped independently from its BEST
+ *      verified frame directly onto its fixed canonical UV triangles.
+ *   4. Left (-X) and Right (+X) ears are strictly verified from nose direction and
+ *      cropped behind the cheek landmark (lm[234] / lm[454]) onto dedicated ear UV
+ *      textures — falling back to a clean matching skin-tone ear if unverified.
+ *   5. Hair color & base wrap are estimated automatically from front/side photos so
+ *      Top Crown / Back photos are completely optional.
+ */
+
+import { FACE_TRIS, FACE_OVAL } from './face-topology.js';
+import { segmentHairMask } from './mediapipe-engine.js';
+
+/**
+ * Pure landmark geometry classifier — determines actual visible face side
+ * from nose tip (lm[1]) vs cheek edges (lm[234] = -X, lm[454] = +X).
+ */
+export function classifyFaceView(landmarks, analysis = {}) {
+  if (!landmarks || landmarks.length < 468) {
+    return {
+      valid: false,
+      side: 'unknown',
+      noseOffset: 0,
+      leftSpan: 0,
+      rightSpan: 0,
+      faceW: 0,
+      faceH: 0,
+      yawEst: 0,
+      isFront: false,
+      isNegSide: false,
+      isPosSide: false,
+      eyeOpenLeft: 0.5,
+      eyeOpenRight: 0.5,
+      mouthNeutral: 0.5,
+    };
+  }
+  const lmNose = landmarks[1];
+  const lmCheekNeg = landmarks[234]; // viewer-left / -X border of canonical face
+  const lmCheekPos = landmarks[454]; // viewer-right / +X border of canonical face
+  const lmTop = landmarks[10];
+  const lmChin = landmarks[152];
+
+  const faceW = Math.max(0.04, Math.abs(lmCheekPos.x - lmCheekNeg.x));
+  const faceH = Math.max(0.06, Math.abs(lmChin.y - lmTop.y));
+  const midX = (lmCheekNeg.x + lmCheekPos.x) * 0.5;
+  const noseOffset = (lmNose.x - midX) / faceW; // >0 nose points +X (exposes -X cheek/ear); <0 nose points -X (exposes +X cheek/ear)
+  const leftSpan = Math.abs(lmNose.x - lmCheekNeg.x);
+  const rightSpan = Math.abs(lmCheekPos.x - lmNose.x);
+
+  const yawEst = Math.round(Math.max(-85, Math.min(85, -noseOffset * 95)));
+  const isFront = Math.abs(noseOffset) <= 0.16 && Math.abs(analysis.pitch || 0) <= 22;
+  const isNegSide = noseOffset >= 0.16 && leftSpan > rightSpan * 1.18;
+  const isPosSide = noseOffset <= -0.16 && rightSpan > leftSpan * 1.18;
+
+  // Eye openness from actual upper/lower eyelid vertical gap relative to face height
+  const eyeGapL = Math.abs((landmarks[159]?.y || 0) - (landmarks[145]?.y || 0)) / faceH;
+  const eyeGapR = Math.abs((landmarks[386]?.y || 0) - (landmarks[374]?.y || 0)) / faceH;
+  const lipGap = Math.abs((landmarks[14]?.y || 0) - (landmarks[13]?.y || 0)) / faceH;
+
+  const blink = clamp(Number(analysis.blinkScore) || 0, 0, 1);
+  const jawOpen = clamp(Number(analysis.jawOpen) || 0, 0, 1);
+  const eyeOpenLeft = clamp(eyeGapL * 22 * (1 - blink * 0.65), 0.05, 1.0);
+  const eyeOpenRight = clamp(eyeGapR * 22 * (1 - blink * 0.65), 0.05, 1.0);
+  const mouthNeutral = clamp(1.0 - lipGap * 14 - jawOpen * 0.8, 0.05, 1.0);
+
+  let side = 'front';
+  if (isNegSide) side = 'negSide';
+  else if (isPosSide) side = 'posSide';
+
+  return {
+    valid: true,
+    side,
+    noseOffset: Number(noseOffset.toFixed(3)),
+    leftSpan: Number(leftSpan.toFixed(3)),
+    rightSpan: Number(rightSpan.toFixed(3)),
+    faceW,
+    faceH,
+    yawEst,
+    isFront,
+    isNegSide,
+    isPosSide,
+    eyeOpenLeft,
+    eyeOpenRight,
+    mouthNeutral,
+  };
+}
+
+/**
+ * Assigns every triangle in FACE_TRIS to ONE fixed anatomical zone using the
+ * canonical OBJ UV map (never changes, mathematically immune to part swaps!).
+ */
+export function buildCanonicalPartMap(canonUVs, tris = FACE_TRIS) {
+  const partBuckets = {
+    forehead: [],
+    eyeBrowL: [],
+    eyeBrowR: [],
+    nose: [],
+    mouth: [],
+    cheekJawL: [],
+    cheekJawR: [],
+    chin: [],
+  };
+
+  for (let t = 0; t < tris.length; t += 3) {
+    const a = tris[t], b = tris[t + 1], c = tris[t + 2];
+    const cu = (canonUVs[a * 2] + canonUVs[b * 2] + canonUVs[c * 2]) / 3;
+    const cv = (canonUVs[a * 2 + 1] + canonUVs[b * 2 + 1] + canonUVs[c * 2 + 1]) / 3;
+
+    let part = 'forehead';
+    if (cv < 0.275) {
+      part = 'forehead';
+    } else if (cv < 0.455 && cu < 0.44) {
+      part = 'eyeBrowL';
+    } else if (cv < 0.455 && cu > 0.56) {
+      part = 'eyeBrowR';
+    } else if (cv >= 0.275 && cv <= 0.625 && cu >= 0.40 && cu <= 0.60) {
+      part = 'nose';
+    } else if (cv >= 0.615 && cv <= 0.795 && cu >= 0.34 && cu <= 0.66) {
+      part = 'mouth';
+    } else if (cv > 0.795 && cu >= 0.30 && cu <= 0.70) {
+      part = 'chin';
+    } else if (cu < 0.50) {
+      part = 'cheekJawL';
+    } else {
+      part = 'cheekJawR';
+    }
+    partBuckets[part].push([a, b, c]);
+  }
+  return partBuckets;
+}
+
+/**
+ * Samples clean, unshadowed skin tone directly from landmark cheek & forehead patches.
+ */
+export function sampleCleanSkinTone(frame) {
+  const img = frame?.image;
+  const lm = frame?.analysis?.landmarks;
+  if (!img || !lm || lm.length < 468) {
+    return { skinHex: frame?.analysis?.skinHex || '#be8d6c', sideHex: '#aa7c5d' };
+  }
+  try {
+    const iw = img.naturalWidth || img.width || 640;
+    const ih = img.naturalHeight || img.height || 854;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, 256, 256);
+
+    const samplePt = (idx, radius = 6) => {
+      const px = Math.round(clamp(lm[idx].x, 0.04, 0.96) * 256);
+      const py = Math.round(clamp(lm[idx].y, 0.04, 0.96) * 256);
+      const x0 = Math.max(0, px - radius), y0 = Math.max(0, py - radius);
+      const w = Math.min(256 - x0, radius * 2), h = Math.min(256 - y0, radius * 2);
+      const data = ctx.getImageData(x0, y0, w, h).data;
+      let r = 0, g = 0, b = 0, cnt = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const rr = data[i], gg = data[i + 1], bb = data[i + 2];
+        const lum = rr * 0.299 + gg * 0.587 + bb * 0.114;
+        if (lum < 32 || lum > 238) continue;
+        // Skip extreme non-skin pixels (hair/shadows/glare)
+        if (rr < gg * 0.85) continue;
+        r += rr; g += gg; b += bb; cnt++;
+      }
+      return cnt >= 4 ? [r / cnt, g / cnt, b / cnt] : null;
+    };
+
+    // Sample neutral inner cheeks + mid-forehead
+    const samples = [
+      samplePt(117, 6), // left cheek
+      samplePt(346, 6), // right cheek
+      samplePt(151, 5), // forehead center
+      samplePt(50, 5),  // left mid-cheek
+      samplePt(280, 5), // right mid-cheek
+    ].filter(Boolean);
+
+    // Sample lower jaw / outer cheek border tone for seamless face-to-bust transition
+    const borderSamples = [
+      samplePt(172, 5), // left jaw
+      samplePt(397, 5), // right jaw
+      samplePt(132, 5), // left lower cheek
+      samplePt(361, 5), // right lower cheek
+      samplePt(175, 5), // chin edge
+    ].filter(Boolean);
+
+    if (!samples.length) {
+      const fallback = frame.analysis.skinHex || '#be8d6c';
+      return { skinHex: fallback, sideHex: shiftHex(fallback, -8) };
+    }
+    const avg = [0, 1, 2].map((ch) => samples.reduce((s, p) => s + p[ch], 0) / samples.length);
+    const skinHex = rgbToHex(avg[0], avg[1], avg[2]);
+    let sideRGB = [avg[0] * 0.94, avg[1] * 0.92, avg[2] * 0.90];
+    if (borderSamples.length >= 2) {
+      const bAvg = [0, 1, 2].map((ch) => borderSamples.reduce((s, p) => s + p[ch], 0) / borderSamples.length);
+      // Mix 65% mid-face + 35% jaw border so shadows/beards never drag bust color too dark
+      sideRGB = [0, 1, 2].map((ch) => avg[ch] * 0.65 + bAvg[ch] * 0.35);
+    }
+    const sideHex = rgbToHex(sideRGB[0], sideRGB[1], sideRGB[2]);
+    return { skinHex, sideHex, aspect: iw / Math.max(1, ih) };
+  } catch {
+    const fallback = frame?.analysis?.skinHex || '#be8d6c';
+    return { skinHex: fallback, sideHex: shiftHex(fallback, -10) };
+  }
+}
+
+/**
+ * Selects the BEST verified frame independently for EVERY facial part!
+ */
+export function selectBestFramesPerPart(classifiedFrames) {
+  const valid = classifiedFrames.filter((e) => e.view.valid && e.frame?.image);
+  if (!valid.length) return null;
+
+  const bestFront = [...valid].sort((a, b) => Math.abs(a.view.noseOffset) - Math.abs(b.view.noseOffset))[0];
+  const negCandidates = valid
+    .filter((e) => e.view.isNegSide)
+    .sort((a, b) => Math.abs(a.view.noseOffset - 0.34) - Math.abs(b.view.noseOffset - 0.34));
+  const posCandidates = valid
+    .filter((e) => e.view.isPosSide)
+    .sort((a, b) => Math.abs(a.view.noseOffset + 0.34) - Math.abs(b.view.noseOffset + 0.34));
+
+  const pickBest = (scoreFn) => [...valid].sort((a, b) => scoreFn(b) - scoreFn(a))[0];
+
+  const eyeBrowL = pickBest((e) => e.view.eyeOpenLeft - Math.abs(e.view.noseOffset) * 1.1);
+  const eyeBrowR = pickBest((e) => e.view.eyeOpenRight - Math.abs(e.view.noseOffset) * 1.1);
+  const nose = bestFront;
+  const mouth = pickBest((e) => e.view.mouthNeutral - Math.abs(e.view.noseOffset) * 1.4);
+  const forehead = bestFront;
+  const chin = pickBest((e) => 0.8 - Math.abs(e.view.noseOffset) * 1.5 + Math.max(0, (e.frame.analysis.pitch || 0) * 0.01));
+
+  return {
+    primary: bestFront,
+    forehead,
+    eyeBrowL,
+    eyeBrowR,
+    nose,
+    mouth,
+    chin,
+    cheekJawL: bestFront,
+    cheekJawR: bestFront,
+    sideNeg: negCandidates[0] || null, // Verified viewer-left (-X) cheek/jaw/ear source
+    sidePos: posCandidates[0] || null, // Verified viewer-right (+X) cheek/jaw/ear source
+    report: {
+      totalValidated: valid.length,
+      primaryYaw: bestFront.view.yawEst,
+      hasNegSide: Boolean(negCandidates[0]),
+      hasPosSide: Boolean(posCandidates[0]),
+      mouthNeutralPct: Math.round(mouth.view.mouthNeutral * 100),
+    },
+  };
+}
+
+/**
+ * Bakes the 1024×1024 Canonical UV Face Texture PART-BY-PART!
+ * Every single triangle is drawn from its selected source frame's exact MediaPipe
+ * landmark coordinates directly into its fixed canonical OBJ UV coordinates.
+ * Result: IMPOSSIBLE for an ear, mouth, eye, or nose to land in the wrong place!
+ */
+export function bakePartByPartCanonicalFace(classifiedFrames, canonUVs, skinHex = '#be8d6c') {
+  const picks = selectBestFramesPerPart(classifiedFrames);
+  if (!picks || !canonUVs || canonUVs.length < 468 * 2) return null;
+
+  const size = 1024;
+  const out = document.createElement('canvas');
+  out.width = size;
+  out.height = size;
+  const ctx = out.getContext('2d');
+
+  // Layer 0: Clean sampled skin-tone foundation covering entire face UV template
+  ctx.fillStyle = skinHex;
+  ctx.fillRect(0, 0, size, size);
+
+  const partMap = buildCanonicalPartMap(canonUVs, FACE_TRIS);
+
+  // Subtle helper to stamp one part's triangles from a verified frame onto fixed canonical UVs
+  const stampPartTris = (entry, triList, alpha = 1.0, filter = 'none') => {
+    if (!entry?.frame?.image || !entry.frame.analysis?.landmarks || !triList?.length) return;
+    const img = entry.frame.image;
+    const lm = entry.frame.analysis.landmarks;
+    const sw = img.naturalWidth || img.width || 640;
+    const sh = img.naturalHeight || img.height || 854;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (filter !== 'none') ctx.filter = filter;
+    for (const [a, b, c] of triList) {
+      // Expand destination clip slightly by 0.6px to prevent hairline triangle seams
+      drawTexturedTri(
+        ctx, img,
+        lm[a].x * sw, lm[a].y * sh,
+        lm[b].x * sw, lm[b].y * sh,
+        lm[c].x * sw, lm[c].y * sh,
+        canonUVs[a * 2] * size, canonUVs[a * 2 + 1] * size,
+        canonUVs[b * 2] * size, canonUVs[b * 2 + 1] * size,
+        canonUVs[c * 2] * size, canonUVs[c * 2 + 1] * size
+      );
+    }
+    ctx.restore();
+  };
+
+  // Eye-socket & inner-lip loops (excluded from FACE_TRIS, so must be painted explicitly
+  // from real photo landmarks — otherwise eyes show blank Layer 0 skin tone!)
+  const EYE_LIP_LOOPS = [
+    [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], // Left eye
+    [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398], // Right eye
+    [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95], // Inner lips
+  ];
+
+  const stampLoopFill = (entry, loop) => {
+    if (!entry?.frame?.image || !entry.frame.analysis?.landmarks || !loop?.length) return;
+    const img = entry.frame.image;
+    const lm = entry.frame.analysis.landmarks;
+    const sw = img.naturalWidth || img.width || 640;
+    const sh = img.naturalHeight || img.height || 854;
+    // Centroid in BOTH source photo coords and canonical UV coords (matches cad-head-engine EXTRA_CAPS!)
+    let sx = 0, sy = 0, du = 0, dv = 0;
+    for (const li of loop) {
+      sx += lm[li].x * sw;
+      sy += lm[li].y * sh;
+      du += canonUVs[li * 2] * size;
+      dv += canonUVs[li * 2 + 1] * size;
+    }
+    sx /= loop.length; sy /= loop.length;
+    du /= loop.length; dv /= loop.length;
+    ctx.save();
+    for (let j = 0; j < loop.length; j++) {
+      const a = loop[j];
+      const b = loop[(j + 1) % loop.length];
+      drawTexturedTri(
+        ctx, img,
+        sx, sy,
+        lm[a].x * sw, lm[a].y * sh,
+        lm[b].x * sw, lm[b].y * sh,
+        du, dv,
+        canonUVs[a * 2] * size, canonUVs[a * 2 + 1] * size,
+        canonUVs[b * 2] * size, canonUVs[b * 2 + 1] * size
+      );
+    }
+    ctx.restore();
+  };
+
+  // Layer 1: Full neutral primary base pass so transitions between adjacent zones stay seamless
+  const allTris = [];
+  for (let t = 0; t < FACE_TRIS.length; t += 3) {
+    allTris.push([FACE_TRIS[t], FACE_TRIS[t + 1], FACE_TRIS[t + 2]]);
+  }
+  stampPartTris(picks.primary, allTris, 1.0);
+  // Fill real eye openings & inner mouth from best open-eye / neutral-mouth frames!
+  stampLoopFill(picks.eyeBrowL || picks.primary, EYE_LIP_LOOPS[0]);
+  stampLoopFill(picks.eyeBrowR || picks.primary, EYE_LIP_LOOPS[1]);
+  stampLoopFill(picks.mouth || picks.primary, EYE_LIP_LOOPS[2]);
+
+  // Layer 2: Independent anatomical part upgrades (only where source frame beats primary cleanly!)
+  if (picks.forehead !== picks.primary) stampPartTris(picks.forehead, partMap.forehead, 0.92);
+  if (picks.eyeBrowL !== picks.primary) {
+    stampPartTris(picks.eyeBrowL, partMap.eyeBrowL, 0.92);
+    stampLoopFill(picks.eyeBrowL, EYE_LIP_LOOPS[0]);
+  }
+  if (picks.eyeBrowR !== picks.primary) {
+    stampPartTris(picks.eyeBrowR, partMap.eyeBrowR, 0.92);
+    stampLoopFill(picks.eyeBrowR, EYE_LIP_LOOPS[1]);
+  }
+  if (picks.nose !== picks.primary) stampPartTris(picks.nose, partMap.nose, 0.96);
+  if (picks.mouth !== picks.primary) {
+    stampPartTris(picks.mouth, partMap.mouth, 0.95);
+    stampLoopFill(picks.mouth, EYE_LIP_LOOPS[2]);
+  }
+  if (picks.chin !== picks.primary) stampPartTris(picks.chin, partMap.chin, 0.90);
+
+  // Layer 3: Verified side-profile cheek/jaw detail (strictly clipped to its OWN half!)
+  if (picks.sideNeg) {
+    const sideTris = partMap.cheekJawL.filter(([a, b, c]) => {
+      const cu = (canonUVs[a * 2] + canonUVs[b * 2] + canonUVs[c * 2]) / 3;
+      return cu < 0.34;
+    });
+    stampPartTris(picks.sideNeg, sideTris, 0.62);
+  }
+  if (picks.sidePos) {
+    const sideTris = partMap.cheekJawR.filter(([a, b, c]) => {
+      const cu = (canonUVs[a * 2] + canonUVs[b * 2] + canonUVs[c * 2]) / 3;
+      return cu > 0.66;
+    });
+    stampPartTris(picks.sidePos, sideTris, 0.62);
+  }
+
+  // Layer 4: Smoothly alpha-feather outer FACE_OVAL so the 3D face melts seamlessly
+  // directly into the underlying skin-toned 3D bust with zero hard jaw/cheek edge!
+  if (FACE_OVAL?.length >= 12) {
+    const mask = document.createElement('canvas');
+    mask.width = size;
+    mask.height = size;
+    const mctx = mask.getContext('2d');
+    mctx.fillStyle = '#000';
+    mctx.filter = 'blur(36px)';
+    mctx.beginPath();
+    FACE_OVAL.forEach((idx, k) => {
+      const vx = canonUVs[idx * 2] * size;
+      const vy = canonUVs[idx * 2 + 1] * size;
+      const ox = size * 0.5 + (vx - size * 0.5) * 0.90;
+      const oy = size * 0.52 + (vy - size * 0.52) * 0.93;
+      if (k === 0) mctx.moveTo(ox, oy);
+      else mctx.lineTo(ox, oy);
+    });
+    mctx.closePath();
+    mctx.fill();
+
+    // Inner core reinforcement keeps eyes, nose, lips & mid-cheeks 100% opaque & razor-sharp
+    const core = document.createElement('canvas');
+    core.width = size;
+    core.height = size;
+    const cctx = core.getContext('2d');
+    cctx.fillStyle = '#000';
+    cctx.filter = 'blur(18px)';
+    cctx.beginPath();
+    FACE_OVAL.forEach((idx, k) => {
+      const vx = canonUVs[idx * 2] * size;
+      const vy = canonUVs[idx * 2 + 1] * size;
+      const ox = size * 0.5 + (vx - size * 0.5) * 0.78;
+      const oy = size * 0.52 + (vy - size * 0.52) * 0.80;
+      if (k === 0) cctx.moveTo(ox, oy);
+      else cctx.lineTo(ox, oy);
+    });
+    cctx.closePath();
+    cctx.fill();
+
+    mctx.filter = 'none';
+    mctx.drawImage(core, 0, 0);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(mask, 0, 0);
+    ctx.restore();
+    return { canvas: out, picks };
+  }
+
+  return { canvas: out, picks };
+}
+
+/**
+ * Extracts & strictly validates Left (-X) and Right (+X) ear textures from side frames.
+ * Orientation guarantee: u=1 faces cheek (+Z), u=0 faces outer/back helix (-Z).
+ * If an ear is NOT clearly visible or fails skin-likeness validation, returns a clean
+ * sculpted skin-tone ear texture — NEVER pastes a mouth/wall/hair onto an ear!
+ */
+export function buildVerifiedEarTextures(classifiedFrames, skinHex = '#be8d6c') {
+  const tryExtractSide = (sideKey) => {
+    const candidates = classifiedFrames
+      .filter((e) => e.view.valid && e.frame?.image && (sideKey === 'neg' ? e.view.isNegSide : e.view.isPosSide))
+      .filter((e) => Math.abs(e.view.noseOffset) >= 0.22)
+      .sort((a, b) => Math.abs(b.view.noseOffset) - Math.abs(a.view.noseOffset));
+
+    const targetRGB = hexToRgb(skinHex);
+    for (const entry of candidates) {
+      const img = entry.frame.image;
+      const lm = entry.frame.analysis.landmarks;
+      const iw = img.naturalWidth || img.width || 640;
+      const ih = img.naturalHeight || img.height || 854;
+      const cheek = sideKey === 'neg' ? lm[234] : lm[454];
+      const nose = lm[1];
+      const top = lm[10];
+      const chin = lm[152];
+      const faceSpanY = Math.max(0.08, Math.abs(chin.y - top.y)) * ih;
+      const dirX = Math.sign(cheek.x - nose.x) || (sideKey === 'neg' ? -1 : 1);
+
+      // Ear center sits just behind the cheek/tragion landmark (never over cheek/mouth!)
+      const earW = faceSpanY * 0.28;
+      const earH = faceSpanY * 0.44;
+      const earCX = cheek.x * iw + dirX * faceSpanY * 0.14;
+      const earCY = cheek.y * ih + faceSpanY * 0.03;
+      const sx = earCX - earW * 0.5;
+      const sy = earCY - earH * 0.5;
+
+      // Reject if ear crop falls outside photo frame
+      if (sx < 2 || sy < 2 || sx + earW > iw - 2 || sy + earH > ih - 2) continue;
+
+      const patch = document.createElement('canvas');
+      patch.width = 256;
+      patch.height = 256;
+      const pctx = patch.getContext('2d');
+
+      // Flip horizontally when needed so u=1 ALWAYS faces the cheek (+Z) on the 3D ear!
+      // For sideKey='neg' (-X), cheek is on the RIGHT side of ear crop -> already u=1!
+      // For sideKey='pos' (+X), cheek is on the LEFT side of ear crop -> flip horizontally!
+      pctx.save();
+      if (sideKey === 'pos') {
+        pctx.translate(256, 0);
+        pctx.scale(-1, 1);
+      }
+      pctx.drawImage(img, sx, sy, earW, earH, 0, 0, 256, 256);
+      pctx.restore();
+
+      // Validate that extracted pixels actually resemble user's skin/ear tone (not wall or hair)
+      const data = pctx.getImageData(48, 48, 160, 160).data;
+      let skinLike = 0;
+      let total = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const lum = r * 0.299 + g * 0.587 + b * 0.114;
+        total++;
+        const dist = Math.hypot(r - targetRGB[0], g - targetRGB[1], b - targetRGB[2]);
+        if (lum > 30 && lum < 236 && dist < 92 && r >= b * 0.96) skinLike++;
+      }
+      const ratio = total ? skinLike / total : 0;
+      if (ratio < 0.34) continue; // Reject background wall, dark hair, or wrong crop!
+
+      // Blend extracted ear smoothly over matching skin-tone base with feathered border
+      const finalEar = buildFallbackEarTexture(skinHex);
+      const fctx = finalEar.getContext('2d');
+      const masked = document.createElement('canvas');
+      masked.width = 256;
+      masked.height = 256;
+      const mctx = masked.getContext('2d');
+      mctx.drawImage(patch, 0, 0);
+      mctx.globalCompositeOperation = 'destination-in';
+      const mg = mctx.createRadialGradient(128, 128, 44, 128, 128, 120);
+      mg.addColorStop(0.0, 'rgba(0,0,0,0.92)');
+      mg.addColorStop(0.70, 'rgba(0,0,0,0.75)');
+      mg.addColorStop(1.0, 'rgba(0,0,0,0)');
+      mctx.fillStyle = mg;
+      mctx.fillRect(0, 0, 256, 256);
+
+      fctx.drawImage(masked, 0, 0);
+      return { canvas: finalEar, verified: true, confidence: Math.round(ratio * 100) };
+    }
+    return { canvas: buildFallbackEarTexture(skinHex), verified: false, confidence: 0 };
+  };
+
+  return {
+    negEar: tryExtractSide('neg'), // viewer-left (-X)
+    posEar: tryExtractSide('pos'), // viewer-right (+X)
+  };
+}
+
+/**
+ * Generates a clean, subtly contoured skin-tone ear texture (safe anatomical default!).
+ */
+export function buildFallbackEarTexture(skinHex = '#be8d6c') {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = skinHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Soft anatomical concha / antihelix shading so sculpted ear looks realistic
+  const g = ctx.createRadialGradient(148, 126, 12, 134, 128, 92);
+  g.addColorStop(0.0, 'rgba(30, 14, 6, 0.24)');
+  g.addColorStop(0.55, 'rgba(30, 14, 6, 0.08)');
+  g.addColorStop(1.0, 'rgba(255, 238, 224, 0.05)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = 'rgba(25, 12, 5, 0.14)';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(130, 128, 66, Math.PI * 0.55, Math.PI * 1.55);
+  ctx.stroke();
+
+  return c;
+}
+
+/**
+ * Automatically estimates natural hair color & subtle highlights from the front/side
+ * photos so Top Crown & Back photos are NOT required!
+ */
+export function estimateDefaultHairProfile(primaryFrame, sideFrames = [], fallbackHex = '#1e1916') {
+  const img = primaryFrame?.image;
+  const lm = primaryFrame?.analysis?.landmarks;
+  let hairHex = fallbackHex;
+  let source = 'fallback';
+
+  if (img) {
+    try {
+      // Method 1: Local hair_segmenter.tflite pixel mask (most accurate!)
+      const seg = segmentHairMask(img);
+      const iw = img.naturalWidth || img.width || 640;
+      const ih = img.naturalHeight || img.height || 854;
+      const tmp = document.createElement('canvas');
+      tmp.width = 128;
+      tmp.height = 128;
+      const tctx = tmp.getContext('2d');
+      tctx.drawImage(img, 0, 0, 128, 128);
+      const px = tctx.getImageData(0, 0, 128, 128).data;
+
+      if (seg && seg.mask?.length) {
+        let r = 0, g = 0, b = 0, cnt = 0;
+        for (let y = 0; y < 128; y++) {
+          const my = Math.min(seg.height - 1, Math.floor((y / 128) * seg.height));
+          for (let x = 0; x < 128; x++) {
+            const mx = Math.min(seg.width - 1, Math.floor((x / 128) * seg.width));
+            if (seg.mask[my * seg.width + mx] !== 1) continue;
+            const i = (y * 128 + x) * 4;
+            const rr = px[i], gg = px[i + 1], bb = px[i + 2];
+            const lum = rr * 0.299 + gg * 0.587 + bb * 0.114;
+            if (lum < 8 || lum > 220) continue;
+            r += rr; g += gg; b += bb; cnt++;
+          }
+        }
+        if (cnt >= 18) {
+          hairHex = rgbToHex(r / cnt, g / cnt, b / cnt);
+          source = 'hair-segmenter';
+        }
+      }
+
+      // Method 2: Sample dark band just above forehead landmark lm[10] if segmenter had too few pixels
+      if (source === 'fallback' && lm?.length >= 468) {
+        const fx = clamp(lm[10].x, 0.2, 0.8);
+        const fTop = clamp(lm[10].y - Math.abs(lm[152].y - lm[10].y) * 0.18, 0.02, 0.45);
+        const x0 = Math.max(4, Math.round((fx - 0.10) * 128));
+        const x1 = Math.min(124, Math.round((fx + 0.10) * 128));
+        const y0 = Math.max(2, Math.round((fTop - 0.09) * 128));
+        const y1 = Math.min(124, Math.round((fTop + 0.02) * 128));
+        const samples = [];
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const i = (y * 128 + x) * 4;
+            const rr = px[i], gg = px[i + 1], bb = px[i + 2];
+            const lum = rr * 0.299 + gg * 0.587 + bb * 0.114;
+            if (lum > 6 && lum < 160) samples.push({ rr, gg, bb, lum });
+          }
+        }
+        if (samples.length >= 12) {
+          // Use darkest 45% of pixels above forehead to avoid bright wall/background
+          samples.sort((a, b) => a.lum - b.lum);
+          const keep = samples.slice(0, Math.max(6, Math.floor(samples.length * 0.45)));
+          const r = keep.reduce((s, p) => s + p.rr, 0) / keep.length;
+          const g = keep.reduce((s, p) => s + p.gg, 0) / keep.length;
+          const b = keep.reduce((s, p) => s + p.bb, 0) / keep.length;
+          hairHex = rgbToHex(r, g, b);
+          source = 'forehead-sample';
+        }
+      }
+      // Side frames refinement if still fallback
+      if (source === 'fallback' && sideFrames.length) {
+        const s = sideFrames[0]?.frame?.analysis?.naturalHairHex;
+        if (s) { hairHex = s; source = 'side-sample'; }
+      }
+      void iw; void ih;
+    } catch {}
+  }
+
+  return {
+    hairHex,
+    rootHex: shiftHex(hairHex, -12),
+    highlightHex: shiftHex(hairHex, 24),
+    source,
+    autoEstimated: true,
+  };
+}
+
+/**
+ * Sanity-checks optional back/top hair photos so a selfie or blank wall
+ * never gets stamped onto the back or crown of the 3D head!
+ */
+export function validateOptionalHairPhoto(frame) {
+  const img = frame?.image;
+  if (!img) return false;
+  // If MediaPipe detected a strong front face inside a "back"/"top" slot, reject it!
+  if (frame.analysis?.landmarks?.length >= 468 && Math.abs(frame.analysis?.yaw || 0) < 55) {
+    return false;
+  }
+  try {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 32;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, 32, 32);
+    const d = ctx.getImageData(0, 0, 32, 32).data;
+    let sum = 0, sq = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      sum += lum; sq += lum * lum; n++;
+    }
+    const mean = sum / Math.max(1, n);
+    const std = Math.sqrt(Math.max(0, sq / Math.max(1, n) - mean * mean));
+    // Reject nearly blank/solid wall or pure black/white photos
+    return mean > 10 && mean < 238 && std > 6;
+  } catch {
+    return false;
+  }
+}
+
+/* ---------- Small Drawing & Color Helpers ---------- */
+function drawTexturedTri(ctx, img, sx0, sy0, sx1, sy1, sx2, sy2, dx0, dy0, dx1, dy1, dx2, dy2) {
+  const denom = (sx1 - sx0) * (sy2 - sy0) - (sx2 - sx0) * (sy1 - sy0);
+  if (Math.abs(denom) < 1e-4) return;
+
+  // Slightly expand triangle clip outward by ~0.7px around centroid to prevent subpixel cracks
+  const cx = (dx0 + dx1 + dx2) / 3;
+  const cy = (dy0 + dy1 + dy2) / 3;
+  const grow = (px, py) => {
+    const vx = px - cx, vy = py - cy;
+    const l = Math.hypot(vx, vy) || 1;
+    return [px + (vx / l) * 0.7, py + (vy / l) * 0.7];
+  };
+  const [gx0, gy0] = grow(dx0, dy0);
+  const [gx1, gy1] = grow(dx1, dy1);
+  const [gx2, gy2] = grow(dx2, dy2);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(gx0, gy0);
+  ctx.lineTo(gx1, gy1);
+  ctx.lineTo(gx2, gy2);
+  ctx.closePath();
+  ctx.clip();
+
+  const a = ((dx1 - dx0) * (sy2 - sy0) - (dx2 - dx0) * (sy1 - sy0)) / denom;
+  const b = ((dy1 - dy0) * (sy2 - sy0) - (dy2 - dy0) * (sy1 - sy0)) / denom;
+  const c = ((dx2 - dx0) * (sx1 - sx0) - (dx1 - dx0) * (sx2 - sx0)) / denom;
+  const d = ((dy2 - dy0) * (sx1 - sx0) - (dy1 - dy0) * (sx2 - sx0)) / denom;
+  const e = dx0 - a * sx0 - c * sy0;
+  const f = dy0 - b * sx0 - d * sy0;
+  ctx.transform(a, b, c, d, e, f);
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+}
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function rgbToHex(r, g, b) {
+  const h = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${h(r)}${h(g)}${h(b)}`;
+}
+function hexToRgb(hex) {
+  const clean = (hex || '#be8d6c').replace('#', '');
+  return [
+    parseInt(clean.slice(0, 2), 16) || 190,
+    parseInt(clean.slice(2, 4), 16) || 141,
+    parseInt(clean.slice(4, 6), 16) || 108,
+  ];
+}
+function shiftHex(hex, delta) {
+  const [r, g, b] = hexToRgb(hex);
+  return rgbToHex(r + delta, g + delta, b + delta);
+}

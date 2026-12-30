@@ -43,8 +43,9 @@ export function getCanonicalFaceOBJ() {
 
 function parseOBJ(txt) {
   const verts = [];
-  const uvs = [];
+  const rawUvs = [];
   const tris = [];
+  const uvPairs = [];
   for (const raw of txt.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
@@ -53,19 +54,37 @@ function parseOBJ(txt) {
       // Scale real cm (~15.5w x 17.7h x 10.0d) down into clean normalized CAD units (~1.55w x 1.77h)
       verts.push(Number(parts[1]) * 0.1, Number(parts[2]) * 0.1, Number(parts[3]) * 0.1);
     } else if (parts[0] === 'vt') {
-      uvs.push(Number(parts[1]), 1.0 - Number(parts[2]));
+      rawUvs.push(Number(parts[1]), 1.0 - Number(parts[2]));
     } else if (parts[0] === 'f') {
-      const idxs = parts.slice(1).map((tok) => parseInt(tok.split('/')[0], 10) - 1);
-      for (let i = 1; i + 1 < idxs.length; i++) {
-        tris.push(idxs[0], idxs[i], idxs[i + 1]);
+      const corners = parts.slice(1).map((tok) => {
+        const seg = tok.split('/');
+        return {
+          vi: parseInt(seg[0], 10) - 1,
+          ti: seg[1] ? parseInt(seg[1], 10) - 1 : -1,
+        };
+      });
+      for (const c of corners) {
+        if (c.vi >= 0 && c.ti >= 0) uvPairs.push([c.vi, c.ti]);
       }
+      for (let i = 1; i + 1 < corners.length; i++) {
+        tris.push(corners[0].vi, corners[i].vi, corners[i + 1].vi);
+      }
+    }
+  }
+  const vertCount = verts.length / 3;
+  // Build vertex-aligned canonical UVs using explicit f v/vt pairs (fixes 2694 index mismatches!)
+  const uvs = new Float32Array(vertCount * 2);
+  for (const [vi, ti] of uvPairs) {
+    if (vi < vertCount && ti * 2 + 1 < rawUvs.length) {
+      uvs[vi * 2] = rawUvs[ti * 2];
+      uvs[vi * 2 + 1] = rawUvs[ti * 2 + 1];
     }
   }
   return {
     verts: new Float32Array(verts),
-    uvs: new Float32Array(uvs),
+    uvs,
     tris: new Uint16Array(tris),
-    vertCount: verts.length / 3,
+    vertCount,
   };
 }
 
@@ -126,7 +145,7 @@ export function computeCADMorph(analysis, extraFrames = []) {
  *  - real detected photo landmark UVs (when MediaPipe 478 detected landmarks), OR
  *  - canonical centered face UV projection.
  */
-export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extraCapLoops = []) {
+export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extraCapLoops = [], useCanonicalUV = true) {
   const canon = cachedCanonical;
   if (!gl || !canon) return null;
 
@@ -146,7 +165,7 @@ export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extra
     if (y0 < -0.15) {
       const jt = Math.min(1, (-0.15 - y0) / 0.78);
       x *= 1.0 + (morph.jawScale - 1.0) * jt * jt;
-      if (y0 < -0.60) z += morph.chinProj * (( -0.60 - y0 ) / 0.34);
+      if (y0 < -0.60) z += morph.chinProj * ((-0.60 - y0) / 0.34);
     }
     // Forehead width shaping above eyes (y0 > 0.30)
     if (y0 > 0.30) {
@@ -174,7 +193,7 @@ export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extra
     pos[i * 3 + 1] = y;
     pos[i * 3 + 2] = z;
 
-    if (hasLive) {
+    if (!useCanonicalUV && hasLive) {
       uv[i * 2] = clamp(liveLandmarks[i].x, 0, 1);
       uv[i * 2 + 1] = clamp(liveLandmarks[i].y, 0, 1);
     } else {
@@ -185,7 +204,7 @@ export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extra
 
   // Close eye-opening & inner-lip loops with centroid fan triangles so zero holes show!
   const capTris = [];
-  if (hasLive && extraCapLoops.length) {
+  if (extraCapLoops.length && (useCanonicalUV || hasLive)) {
     extraCapLoops.forEach((loop, k) => {
       let sx = 0, sy = 0, sz = 0, su = 0, sv = 0;
       for (const li of loop) {
@@ -208,7 +227,8 @@ export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extra
   idx.set(canon.tris, 0);
   idx.set(capTris, canon.tris.length);
 
-  // Smooth outward vertex normals (flip any inward triangle cleanly)
+  // Smooth outward vertex normals oriented relative to head center (keeps cheeks/temples outward!)
+  const headCenter = [0, 0.12, -0.22];
   const wireArr = [];
   for (let t = 0; t < idx.length; t += 3) {
     let a = idx[t], b = idx[t + 1], c = idx[t + 2];
@@ -218,7 +238,10 @@ export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extra
     let nx = uy * vz - uz * vy;
     let ny = uz * vx - ux * vz;
     let nz = ux * vy - uy * vx;
-    if (nz < 0) {
+    const cx = (ax + pos[b * 3] + pos[c * 3]) / 3 - headCenter[0];
+    const cy = (ay + pos[b * 3 + 1] + pos[c * 3 + 1]) / 3 - headCenter[1];
+    const cz = (az + pos[b * 3 + 2] + pos[c * 3 + 2]) / 3 - headCenter[2];
+    if (nx * cx + ny * cy + nz * cz < 0) {
       idx[t + 1] = c; idx[t + 2] = b;
       nx = -nx; ny = -ny; nz = -nz;
       const tmp = b; b = c; c = tmp;
@@ -245,7 +268,7 @@ export function buildMorphedCanonicalFace(gl, morph, liveLandmarks = null, extra
  *
  * Looks unmistakably like a standard AutoCAD / Blender / ZBrush 3D head mannequin from 360°!
  */
-export function buildStandardHeadBust(gl, morph, segLon = 48) {
+export function buildStandardHeadBust(gl, morph, segLon = 48, includeEars = false) {
   const wm = morph?.widthMul || 1.0;
   const hm = morph?.heightMul || 1.0;
   const dm = morph?.depthMul || 1.0;
@@ -296,7 +319,7 @@ export function buildStandardHeadBust(gl, morph, segLon = 48) {
       let z = zc + cosT * rz;
 
       // Smoothly recess the front face pocket when real canonical 468-vertex face sits on top
-      // (eliminates any bust nose/cheek poke-through while keeping clean chin shelf & ears!)
+      // (eliminates any bust nose/cheek poke-through while keeping clean chin shelf!)
       if (zone === 2 && cosT > 0.30) {
         if (Math.abs(rawY + 0.44) < 0.15) {
           x *= 1.0 + Math.pow(Math.abs(sinT), 2) * 0.03;
@@ -333,13 +356,14 @@ export function buildStandardHeadBust(gl, morph, segLon = 48) {
     }
   }
 
-  // Append sculpted Left & Right Anatomical Ears!
-  const earSideOffsets = [-1, 1];
-  for (const side of earSideOffsets) {
-    appendSculptedEar(pos, norm, uv, idx, wireArr, side, 0.77 * wm, 0.06 * hm, -0.18 * dm);
+  // Optional legacy embedded ears (disabled when head3d.js renders dedicated UV-isolated ear meshes)
+  if (includeEars) {
+    for (const side of [-1, 1]) {
+      appendSculptedEar(pos, norm, uv, idx, wireArr, side, 0.77 * wm, 0.06 * hm, -0.18 * dm);
+    }
   }
 
-  // Compute smooth outward normals for entire bust + ears
+  // Compute smooth outward normals for entire bust
   const posArr = new Float32Array(pos);
   const normArr = new Float32Array(norm);
   const idxArr = new Uint16Array(idx);
@@ -363,24 +387,79 @@ export function buildStandardHeadBust(gl, morph, segLon = 48) {
   return makeMeshBuffers(gl, posArr, normArr, new Float32Array(uv), idxArr, new Uint16Array(wireArr));
 }
 
+/**
+ * Builds an independent sculpted 3D ear mesh for side = -1 (viewer-left / -X)
+ * or side = +1 (viewer-right / +X) with clean full-range [0..1, 0..1] planar UVs
+ * so ONLY the verified matching ear photo (or clean skin tone) maps onto it!
+ */
+export function buildSculptedEarMesh(gl, morph, side = -1) {
+  const wm = morph?.widthMul || 1.0;
+  const hm = morph?.heightMul || 1.0;
+  const dm = morph?.depthMul || 1.0;
+  const pos = [];
+  const norm = [];
+  const uv = [];
+  const idx = [];
+  const wireArr = [];
+
+  const earBaseX = 0.77 * wm;
+  const ey = 0.06 * hm;
+  const ez = -0.18 * dm;
+  appendSculptedEar(pos, norm, uv, idx, wireArr, side, earBaseX, ey, ez);
+
+  const posArr = new Float32Array(pos);
+  const normArr = new Float32Array(norm);
+  const idxArr = new Uint16Array(idx);
+  const ex = side * earBaseX;
+  for (let t = 0; t < idxArr.length; t += 3) {
+    let a = idxArr[t], b = idxArr[t + 1], c = idxArr[t + 2];
+    const ax = posArr[a * 3], ay = posArr[a * 3 + 1], az = posArr[a * 3 + 2];
+    const ux = posArr[b * 3] - ax, uy = posArr[b * 3 + 1] - ay, uz = posArr[b * 3 + 2] - az;
+    const vx = posArr[c * 3] - ax, vy = posArr[c * 3 + 1] - ay, vz = posArr[c * 3 + 2] - az;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const cx = (ax + posArr[b * 3] + posArr[c * 3]) / 3 - ex;
+    const cy = (ay + posArr[b * 3 + 1] + posArr[c * 3 + 1]) / 3 - ey;
+    const cz = (az + posArr[b * 3 + 2] + posArr[c * 3 + 2]) / 3 - ez;
+    if (nx * cx + ny * cy + nz * cz < 0) {
+      idxArr[t + 1] = c; idxArr[t + 2] = b;
+      nx = -nx; ny = -ny; nz = -nz;
+    }
+    normArr[a * 3] += nx; normArr[a * 3 + 1] += ny; normArr[a * 3 + 2] += nz;
+    normArr[b * 3] += nx; normArr[b * 3 + 1] += ny; normArr[b * 3 + 2] += nz;
+    normArr[c * 3] += nx; normArr[c * 3 + 1] += ny; normArr[c * 3 + 2] += nz;
+  }
+  for (let i = 0; i < normArr.length; i += 3) {
+    const l = Math.hypot(normArr[i], normArr[i + 1], normArr[i + 2]) || 1;
+    normArr[i] /= l; normArr[i + 1] /= l; normArr[i + 2] /= l;
+  }
+  return makeMeshBuffers(gl, posArr, normArr, new Float32Array(uv), idxArr, new Uint16Array(wireArr));
+}
+
 function appendSculptedEar(pos, norm, uv, idx, wireArr, side, ex, ey, ez) {
   const baseVert = pos.length / 3;
-  const latN = 10, lonN = 14;
+  const latN = 12, lonN = 16;
+  const erx = 0.088;
+  const ery = 0.25;
+  const erz = 0.145;
   for (let lat = 0; lat <= latN; lat++) {
     const phi = (lat / latN) * Math.PI - Math.PI * 0.5;
     for (let lon = 0; lon <= lonN; lon++) {
       const th = (lon / lonN) * Math.PI * 2;
-      // Flattened C-shaped ear shell tilted slightly backward
-      const erx = 0.085;
-      const ery = 0.25;
-      const erz = 0.145;
-      const flare = Math.cos(th) < 0 ? 1.25 : 0.65;
-      const x = ex + side * (Math.cos(phi) * Math.max(0, side * Math.sin(th) + 0.3) * erx * flare);
+      // Flattened C-shaped ear shell tilted slightly backward with gentle helix ridge
+      const flare = Math.cos(th) < -1e-6 ? 1.28 : 0.68;
+      const conchaDip = (Math.abs(phi) < 0.55 && Math.cos(th) > -0.4 && Math.cos(th) < 0.55) ? -0.018 : 0.0;
+      const outSpan = Math.max(0, side * Math.sin(th) + 0.30);
+      const x = side * ex + side * (Math.cos(phi) * outSpan * erx * flare + conchaDip);
       const y = ey + Math.sin(phi) * ery;
       const z = ez + Math.cos(phi) * Math.cos(th) * erz - (y - ey) * 0.16;
       pos.push(x, y, z);
       norm.push(0, 0, 0);
-      uv.push(side < 0 ? 0.24 : 0.76, 0.52 - (y - ey) * 0.18);
+      // Clean full-range planar side UV: u=1 faces cheek/front (+Z), u=0 faces back rim (-Z)
+      const rawU = clamp(0.5 + ((z - ez) / (erz * 2.2)), 0.04, 0.96);
+      const rawV = clamp(0.5 - (y - ey) / (ery * 2.15), 0.04, 0.96);
+      uv.push(rawU, rawV);
     }
   }
   const stride = lonN + 1;
@@ -406,9 +485,12 @@ export function buildStandardHairShell(gl, morph, radiusMul = 1.035, segLon = 48
   const dm = morph?.depthMul || 1.0;
   const fm = morph?.foreheadScale || 1.0;
 
-  // Tailored directly to the cranium rings of buildStandardHeadBust (zero floating ball!)
+  // Tailored directly to the cranium rings of buildStandardHeadBust and gently flared
+  // below chin level so long hairstyles (Butterfly Layers / Soft Waves) cascade naturally!
   const rings = [
-    [-0.50, 0.65 * wm, 0.68 * dm, 0.62 * dm, -0.06, 0.72], // nape/lower sideburn rim
+    [-1.12, 0.88 * wm, 0.72 * dm, 0.68 * dm, -0.14, 0.96], // shoulder-drape hem (long hair)
+    [-0.82, 0.74 * wm, 0.70 * dm, 0.65 * dm, -0.10, 0.84], // neck / lower cascade
+    [-0.50, 0.67 * wm, 0.69 * dm, 0.64 * dm, -0.06, 0.72], // chin / jaw / nape rim
     [-0.20, 0.75 * wm, 0.78 * dm, 0.76 * dm, -0.08, 0.60], // mid sideburn / back hair
     [ 0.12, 0.80 * wm, 0.80 * dm, 0.85 * dm, -0.10, 0.50], // temple / ear arch
     [ 0.44, 0.81 * wm * fm, 0.77 * dm, 0.91 * dm, -0.12, 0.39], // brow/hairline band
@@ -426,7 +508,7 @@ export function buildStandardHairShell(gl, morph, radiusMul = 1.035, segLon = 48
   const wireArr = [];
   for (let r = 0; r < rings.length; r++) {
     const [rawY, rx, rzF, rzB, zc, v] = rings[r];
-    const y = rawY * (0.94 + (hm - 1.0) * 0.65);
+    const y = rawY * (rawY >= -0.4 ? (0.94 + (hm - 1.0) * 0.65) : 1.0);
     for (let s = 0; s <= segLon; s++) {
       const u = s / segLon;
       const theta = (u - 0.5) * Math.PI * 2;

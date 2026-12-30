@@ -775,8 +775,10 @@ function updateStage3dCard() {
   if ($('f3dSummary')) $('f3dSummary').textContent = info?.summaryLabel || 'Face morphed';
   if ($('stage3dAlignGrid')) $('stage3dAlignGrid').hidden = state.hairOn3D;
   if (!state.hairOn3D) {
+    const earNote = `Ears L:${info?.leftEarVerified ? '✓' : '3D'} R:${info?.rightEarVerified ? '✓' : '3D'}`;
+    const hairNote = info?.hairAutoEstimated ? 'Hair: Auto' : 'Hair: Photo+Auto';
     $('stage3dTitle').textContent = 'Step 1: Bare 3D Face Model Ready';
-    $('stage3dMeta').textContent = `${views} view${views === 1 ? '' : 's'} morphed into 360° head · Spin to inspect, adjust UV if needed, then apply hair`;
+    $('stage3dMeta').textContent = `${views} view${views === 1 ? '' : 's'} part-locked · ${earNote} · ${hairNote}`;
     $('btnApplyHair3d').textContent = 'Step 2: Apply Hair on 3D →';
   } else {
     const st = getActiveStyle();
@@ -870,8 +872,8 @@ function applyScanFrame(idx, keepConsensus = false) {
 
 async function ingestScanFrames(items) {
   if (!items || !items.length) { showToast('No frames captured.'); return; }
-  setBuildProgress(12, '0/4 Loading offline MediaPipe 478-landmark engine...');
-  await initMediaPipe();
+  setBuildProgress(12, '0/4 Loading offline 478-landmark & 3D base model...');
+  await Promise.all([initMediaPipe(), loadCanonicalFaceOBJ()]);
   setBuildProgress(18, `1/4 Analyzing ${items.length} multi-angle frames offline...`);
   await new Promise((r) => setTimeout(r, 20));
 
@@ -891,22 +893,12 @@ async function ingestScanFrames(items) {
       if (!isRearOrTop && isMediaPipeReady()) {
         analysis = enrichAnalysisWithMediaPipe(img, analysis);
       }
-      // Preserve explicit angle guidance for Back/Top/90° or pure-JS fallback
-      if (isRearOrTop || analysis.engine !== 'mediapipe-478') {
-        if (hintYaw !== undefined) {
-          if (isRearOrTop || (Math.abs(hintYaw) >= 18 && Math.abs(analysis.yaw || 0) < 12)) {
-            analysis.yaw = hintYaw;
-          } else if (hintYaw === 0 && Math.abs(analysis.yaw || 0) > 16) {
-            analysis.yaw = Math.round((analysis.yaw || 0) * 0.35);
-          }
-        }
-        if (hintPitch !== undefined && (isRearOrTop || (Math.abs(hintPitch) >= 8 && Math.abs(analysis.pitch || 0) < 6))) {
-          analysis.pitch = hintPitch;
-        }
+      // Only fall back to slot hint angles when MediaPipe landmarks are unavailable
+      // (NEVER override detected landmark direction — prevents left/right ear swaps!)
+      if (analysis.engine !== 'mediapipe-478') {
+        if (hintYaw !== undefined && isRearOrTop) analysis.yaw = hintYaw;
+        if (hintPitch !== undefined && isRearOrTop) analysis.pitch = hintPitch;
       }
-      // Keep explicit full-profile side tag even if MediaPipe saw partial yaw
-      if (angleId === 'left90' && (analysis.yaw || 0) > -65) analysis.yaw = -90;
-      if (angleId === 'right90' && (analysis.yaw || 0) < 65) analysis.yaw = 90;
       frames.push({ dataUrl, image: img, analysis, angleId, slotLabel });
     } catch {}
     if (i % 4 === 0) {
@@ -1079,12 +1071,12 @@ async function openCamera() {
     $('cameraError').textContent = `Camera permission blocked (${e.name}). Upload a photo instead.`;
   }
 }
-function snapVideoFrame(video) {
+function snapVideoFrame(video, shouldMirror = state.cameraFacing === 'user') {
   const vw = video.videoWidth || 720, vh = video.videoHeight || 960;
   const off = document.createElement('canvas');
   off.width = vw; off.height = vh;
   const cx = off.getContext('2d');
-  if (state.cameraFacing === 'user') { cx.translate(vw, 0); cx.scale(-1, 1); }
+  if (shouldMirror) { cx.translate(vw, 0); cx.scale(-1, 1); }
   cx.drawImage(video, 0, 0, vw, vh);
   return off.toDataURL('image/jpeg', 0.9);
 }
@@ -1139,18 +1131,18 @@ const SCAN_ANGLES_FULL8 = [
     hiVoice: 'पूरा दायाँ साइड प्रोफ़ाइल दिखाएँ',
   },
   {
-    id: 'back', arrow: '↺', label: 'Back', hiLabel: 'पीछे', hintYaw: 180, hintPitch: 0, needsTimer: true,
-    enTip: 'Hold phone behind your head for back hair & nape (auto 3s beep).',
-    hiTip: 'फ़ोन सिर के पीछे रखें (3 सेकंड काउंटडाउन और बीप)।',
-    enVoice: 'Hold camera behind your head',
-    hiVoice: 'कैमरा सिर के पीछे रखें',
+    id: 'back', arrow: '↺', label: 'Back (Optional)', hiLabel: 'पीछे (वैकल्पिक)', hintYaw: 180, hintPitch: 0, needsTimer: true,
+    enTip: 'Optional: hold behind head for back hair (auto-estimated if skipped).',
+    hiTip: 'वैकल्पिक: सिर के पीछे रखें (छोड़ने पर ऑटो बाल अनुमान लगेगा)।',
+    enVoice: 'Optional back photo, hold camera behind your head',
+    hiVoice: 'वैकल्पिक पीछे की फोटो, कैमरा सिर के पीछे रखें',
   },
   {
-    id: 'top', arrow: '⊤', label: 'Top Crown', hiLabel: 'ऊपर से', hintYaw: 0, hintPitch: 80, needsTimer: true,
-    enTip: 'Hold phone above your head to capture crown hair & parting.',
-    hiTip: 'फ़ोन सिर के ऊपर रखकर क्राउन और माँग की फ़ोटो लें।',
-    enVoice: 'Hold camera above your head',
-    hiVoice: 'कैमरा सिर के ऊपर रखें',
+    id: 'top', arrow: '⊤', label: 'Top (Optional)', hiLabel: 'ऊपर (वैकल्पिक)', hintYaw: 0, hintPitch: 80, needsTimer: true,
+    enTip: 'Optional: crown photo (hair is auto-estimated from face/sides by default).',
+    hiTip: 'वैकल्पिक: ऊपर की फोटो (बाय डिफ़ॉल्ट चेहरे/साइड से ऑटो बाल लगेंगे)।',
+    enVoice: 'Optional top photo, or skip to build 3D now',
+    hiVoice: 'वैकल्पिक ऊपर की फोटो, या सीधे 3D मॉडल बनाएँ',
   },
   {
     id: 'up', arrow: '↑', label: 'Chin Up', hiLabel: 'थोड़ा ऊपर', hintYaw: 0, hintPitch: 16, needsTimer: false,
@@ -1357,7 +1349,7 @@ async function startPoseAutoCapture() {
     busy = true;
     try {
       const v = $('scanVideo');
-      const dataUrl = snapVideoFrame(v);
+      const dataUrl = snapVideoFrame(v, state.scanFacing === 'user');
       const im = await loadImage(dataUrl);
       const mp = enrichAnalysisWithMediaPipe(im, { detected: false, yaw: 0, pitch: 0 });
       if (mp.engine === 'mediapipe-478') {
@@ -1683,7 +1675,7 @@ function recordAngleClip(slotIdx = state.activeAngleIdx) {
       $('scanCue').textContent = `${ang.arrow} ${isHi ? ang.hiLabel : ang.label} · Hold ${rem.toFixed(1)}s`;
 
       if (elap >= next && candidates.length < sampleTarget) {
-        const dataUrl = snapVideoFrame($('scanVideo'));
+        const dataUrl = snapVideoFrame($('scanVideo'), state.scanFacing === 'user');
         candidates.push({ dataUrl, progress: elap / durMs });
         next += step;
       }
@@ -1742,7 +1734,7 @@ function snapAnglePhoto(slotIdx = state.activeAngleIdx) {
   const angles = getScanAngles();
   const ang = angles[slotIdx];
   const isHi = state.lang === 'hi';
-  const dataUrl = snapVideoFrame($('scanVideo'));
+  const dataUrl = snapVideoFrame($('scanVideo'), state.scanFacing === 'user');
   state.clipSlots[slotIdx] = {
     angleId: ang.id,
     thumbUrl: dataUrl,
@@ -1891,7 +1883,7 @@ function runTimedScan(durationMs = 10000) {
 
       if (elap >= next && items.length < count) {
         items.push({
-          dataUrl: snapVideoFrame($('scanVideo')),
+          dataUrl: snapVideoFrame($('scanVideo'), state.scanFacing === 'user'),
           angleId: ang.id,
           hintYaw: ang.hintYaw,
           hintPitch: ang.hintPitch,
