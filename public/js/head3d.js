@@ -16,6 +16,7 @@
 import { extractFace3DProps } from './face3d-engine.js';
 import { createHairSuppressedCanvas } from './mediapipe-engine.js';
 import { LIGHTING_RIGS } from './pro-features.js';
+import { HAIRSTYLE_CATALOG } from './catalog.js';
 import {
   loadCanonicalFaceOBJ,
   getCanonicalFaceOBJ,
@@ -23,6 +24,8 @@ import {
   buildMorphedCanonicalFace,
   buildStandardHeadBust,
   buildSculptedEarMesh,
+  measureHeadBustDimensions,
+  getStyleHair3DProfile,
   buildStandardHairShell,
   buildCADFloorGrid,
 } from './cad-head-engine.js';
@@ -92,6 +95,8 @@ export class OfflineHead3D {
     this.hasHairSuppressedTex = false;
     this.hairTex = null;
     this.hairTexKey = '';
+    this.hairMeshKey = '';
+    this.headDims = null;
     this.partReport = null;
     this.partPreviews = null;
     this.livePasteLabel = '';
@@ -145,6 +150,7 @@ export class OfflineHead3D {
         void main() {
           vec4 tex = uUseClay > 0.5 ? vec4(uClayColor, 1.0) : texture2D(uTex, vUV);
           if (uIsHair > 0.5 && tex.a < 0.14) discard;
+          if (uIsHair < 0.5 && tex.a < 0.14) discard;
           if (tex.a < 0.02) discard;
 
           vec3 N = normalize(vNorm);
@@ -478,8 +484,10 @@ export class OfflineHead3D {
       this.bustBuffers = buildStandardHeadBust(this.gl, this.cadMorph, 48, false);
       this.leftEarBuffers = buildSculptedEarMesh(this.gl, this.cadMorph, -1);
       this.rightEarBuffers = buildSculptedEarMesh(this.gl, this.cadMorph, 1);
-      this.hairInnerBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.045);
-      this.hairBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.09);
+      this.headDims = measureHeadBustDimensions(this.cadMorph);
+      this.hairMeshKey = '';
+      this.hairInnerBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.042);
+      this.hairBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.088);
 
       // Extract & strictly verify ears (falls back cleanly to sculpted skin-tone ear if unverified!)
       const earTextures = buildVerifiedEarTextures(classified, skinHex);
@@ -563,9 +571,11 @@ export class OfflineHead3D {
     return this.atlasInfo;
   }
 
-  syncHairTexture(hairCanvas, styleId, hairHexFallback, meta = null, colorKey = '') {
+  syncHairTexture(hairCanvas, styleId, hairHexFallback, meta = null, colorKey = '', styleObj = null) {
     if (!this.glReady || !this.gl || !hairCanvas) return;
-    const key = `${styleId}|${hairCanvas.width}x${hairCanvas.height}|${hairHexFallback}|${colorKey}`;
+    const headDims = this.headDims || measureHeadBustDimensions(this.cadMorph);
+    const profile = getStyleHair3DProfile(styleObj || styleId);
+    const key = `${styleId}|${hairCanvas.width}x${hairCanvas.height}|${hairHexFallback}|${colorKey}|${headDims.foreheadRatio.toFixed(2)}|${profile.mode}`;
     if (this.hairTexKey === key) return;
 
     // Sample dominant rich hair color directly from the chosen hairstyle PNG so the
@@ -597,11 +607,11 @@ export class OfflineHead3D {
     const ctx = shell.getContext('2d');
     ctx.clearRect(0, 0, shell.width, shell.height);
 
-    // 1. Scale the actual styled hair PNG to match the FULL 3D head width (temples + ears!)
-    //    Equirectangular face opening (±73° around center) spans u = 0.298..0.702 => 0.405.
+    // 1. Scale the actual styled hair PNG using MEASURED skull/forehead proportions!
     const m = meta || { hairlineY: 0.40, innerWidth: 0.65, innerCenterX: 0.50 };
-    const isShortHair = m.hairlineY >= 0.32;
-    const faceOpeningW = shell.width * 0.405;
+    const isShortHair = profile.shortTrim;
+    const foreheadScale = Math.max(0.94, Math.min(1.07, headDims.foreheadRatio));
+    const faceOpeningW = shell.width * 0.405 * foreheadScale;
     const rawDestW = faceOpeningW / Math.max(m.innerWidth, 0.36);
     const destW = Math.round(Math.min(shell.width * 1.02, rawDestW));
     const aspectH = hairCanvas.height / Math.max(1, hairCanvas.width);
@@ -627,54 +637,66 @@ export class OfflineHead3D {
     }
 
     // 2. Behind the styled front hair ONLY (destination-over), smoothly fill the ENTIRE
-    //    360° cranium (crown dome top, left & right sides behind ears, back occiput & nape!)
-    //    with zero seam across u=0/1 and solid temple coverage behind the hairline.
+    //    360° cranium down to the style's real length (`profile.napeV`: short nape, medium neck, or long shoulders!)
+    const napeY = shell.height * profile.napeV;
+    const isLongBack = profile.napeV >= 0.78;
+    const sideBottomY = shell.height * (isLongBack ? Math.min(0.95, profile.napeV - 0.02) : 0.56);
     ctx.save();
     ctx.globalCompositeOperation = 'destination-over';
-    const crownGrad = ctx.createLinearGradient(0, 0, 0, shell.height * 0.72);
+    const crownGrad = ctx.createLinearGradient(0, 0, 0, napeY + 8);
     crownGrad.addColorStop(0.00, shadeHex(bg, 6));
     crownGrad.addColorStop(0.32, bg);
-    crownGrad.addColorStop(0.70, shadeHex(bg, -8));
-    crownGrad.addColorStop(1.00, shadeHex(bg, -16));
+    crownGrad.addColorStop(0.76, shadeHex(bg, -8));
+    crownGrad.addColorStop(1.00, profile.fadeBand ? 'rgba(28,22,18,0.12)' : shadeHex(bg, -18));
     ctx.fillStyle = crownGrad;
     ctx.filter = 'blur(3px)';
     ctx.beginPath();
     ctx.moveTo(-48, -16);
     ctx.lineTo(shell.width + 48, -16);
-    ctx.lineTo(shell.width + 48, shell.height * 0.70);
-    ctx.lineTo(shell.width, shell.height * 0.70);
-    ctx.quadraticCurveTo(shell.width * 0.86, shell.height * 0.71, shell.width * 0.76, shell.height * 0.56);
+    ctx.lineTo(shell.width + 48, napeY);
+    ctx.lineTo(shell.width, napeY);
+    ctx.quadraticCurveTo(shell.width * 0.85, napeY + 4, shell.width * 0.76, sideBottomY);
     ctx.quadraticCurveTo(shell.width * 0.71, shell.height * 0.30, shell.width * 0.50, shell.height * 0.255);
-    ctx.quadraticCurveTo(shell.width * 0.29, shell.height * 0.30, shell.width * 0.24, shell.height * 0.56);
-    ctx.quadraticCurveTo(shell.width * 0.14, shell.height * 0.71, 0, shell.height * 0.70);
-    ctx.lineTo(-48, shell.height * 0.70);
+    ctx.quadraticCurveTo(shell.width * 0.29, shell.height * 0.30, shell.width * 0.24, sideBottomY);
+    ctx.quadraticCurveTo(shell.width * 0.15, napeY + 4, 0, napeY);
+    ctx.lineTo(-48, napeY);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // 3. Strictly 2π-periodic multi-tone strand texture across top, sides, back & nape
-    //    (blended strictly on existing alpha so the face stays completely open!)
+    // 3. Strictly 2π-periodic multi-tone 3D strand texture across top, sides, back & nape
+    //    (matching wavy vs straight styles while keeping the face completely open!)
     ctx.save();
     ctx.globalCompositeOperation = 'source-atop';
-    const nStrands = 220;
+    const nStrands = 240;
+    const waveScale = profile.texture === 'wavy' ? 11 : 4;
     for (let i = 0; i < nStrands; i++) {
       const u = i / nStrands;
       const sx = u * shell.width;
       const isFront = sx > shell.width * 0.30 && sx < shell.width * 0.70;
       const t = u * Math.PI * 2;
-      const dx1 = Math.sin(t * 4) * 5;
-      const dx2 = Math.cos(t * 6) * 4;
-      const yEnd = isFront ? shell.height * 0.24 : shell.height * 0.71;
+      const dx1 = Math.sin(t * (profile.texture === 'wavy' ? 6 : 4)) * waveScale;
+      const dx2 = Math.cos(t * 6) * (waveScale * 0.7);
+      const yEnd = isFront ? shell.height * 0.24 : napeY;
       const isLight = i % 3 === 0;
-      ctx.strokeStyle = isLight ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.14)';
+      ctx.strokeStyle = isLight ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.16)';
       ctx.lineWidth = isLight ? 1.5 : 2.1;
       for (const shift of [-shell.width, 0, shell.width]) {
-        if (sx + shift < -12 || sx + shift > shell.width + 12) continue;
+        if (sx + shift < -14 || sx + shift > shell.width + 14) continue;
         ctx.beginPath();
         ctx.moveTo(sx + shift, 4);
         ctx.quadraticCurveTo(sx + shift + dx1, (yEnd + 4) * 0.52, sx + shift + dx2, yEnd);
         ctx.stroke();
       }
+    }
+    // Soft barber taper-fade band on short faded hairstyles (Pompadour Fade, Quiff, French Crop, Slick Back)
+    if (profile.fadeBand) {
+      const fadeBand = ctx.createLinearGradient(0, napeY - 46, 0, napeY + 4);
+      fadeBand.addColorStop(0.0, 'rgba(0,0,0,0)');
+      fadeBand.addColorStop(1.0, 'rgba(20,16,14,0.45)');
+      ctx.fillStyle = fadeBand;
+      ctx.fillRect(0, napeY - 46, shell.width * 0.27, 50);
+      ctx.fillRect(shell.width * 0.73, napeY - 46, shell.width * 0.27, 50);
     }
     ctx.restore();
 
@@ -846,8 +868,16 @@ export class OfflineHead3D {
       gl.drawElements(gl.TRIANGLES, this.faceBuffers.count, gl.UNSIGNED_SHORT, 0);
     }
 
-    // 2. Stage 2 ONLY: Dual-layer 3D hair shell tailored snugly to the standard cranium!
+    // 2. Stage 2 ONLY: Dual-layer style-aware 3D hair shell measured to the user's skull!
     if (showHair && hairCanvas && this.viewMode !== 'clay') {
+      const styleObj = HAIRSTYLE_CATALOG.find((st) => st.id === state.selectedStyleId) || null;
+      const profile = getStyleHair3DProfile(styleObj || state.selectedStyleId);
+      const meshKey = `${state.selectedStyleId}|${this.cadMorph?.idCode || 'STD'}|${(this.cadMorph?.widthMul || 1).toFixed(2)}|${(this.cadMorph?.foreheadScale || 1).toFixed(2)}`;
+      if (this.hairMeshKey !== meshKey) {
+        this.hairInnerBuffers = buildStandardHairShell(gl, this.cadMorph, 1.042, 48, profile);
+        this.hairBuffers = buildStandardHairShell(gl, this.cadMorph, 1.088, 48, profile);
+        this.hairMeshKey = meshKey;
+      }
       const a = state.adjust || {};
       const colorKey = `${a.shadeId || ''}|${a.customHex || ''}|${a.tintStrength || 0}|${a.ombreEnabled ? 1 : 0}|${a.tipHex || ''}|${a.hairBrightness || 100}|${a.hairSaturation || 100}|${a.hueShift || 0}`;
       this.syncHairTexture(
@@ -855,7 +885,8 @@ export class OfflineHead3D {
         state.selectedStyleId,
         analysis.naturalHairHex || '#201a16',
         state.overlayMeta[state.selectedStyleId],
-        colorKey
+        colorKey,
+        styleObj
       );
       const userOp = (a.opacity || 97) / 100;
       const s = Math.max(0.82, Math.min(1.30, 1.0 + ((a.scale || 100) - 100) * 0.005));

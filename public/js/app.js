@@ -767,6 +767,7 @@ function updateStage3dCard() {
   if (!card) return;
   card.hidden = !state.mode3d;
   if (!state.mode3d) return;
+  syncLiveBuildUI();
   const info = head3d.atlasInfo;
   const cov = info?.coveragePct ?? 45;
   const views = info?.viewsUsed ?? (state.scanFrames.length || 1);
@@ -1968,10 +1969,14 @@ function drawLiveCameraParts(overlay, landmarks, view) {
 /* ---------- Continuous Live Hidden-Camera → 3D Dummy-Head Builder ---------- */
 const liveBuild = {
   active: false,
+  mode: 'idle', // 'idle' | 'base' | 'refine'
   showVideo: false,
   facing: 'user',
   stream: null,
   timer: null,
+  refineTimer: null,
+  refineEndsAt: 0,
+  refineImproved: [],
   busy: false,
   bestScores: {},
   bestFrames: {},
@@ -1980,24 +1985,38 @@ const liveBuild = {
   lastAlertMsg: '',
 };
 
-function setLiveBuildAlert(msg = '') {
+function setLiveBuildAlert(msg = '', kind = 'error') {
   const el = $('liveBuildAlert');
   if (!el) return;
   el.textContent = msg;
+  el.classList.remove('success', 'info');
+  if (msg && (kind === 'success' || kind === 'info')) el.classList.add(kind);
   el.hidden = !msg;
 }
 
 function syncLiveBuildUI() {
   const startBtn = $('btnLiveBuildStart');
+  const refineBtn = $('btnRefineModel');
   const vidBtn = $('btnToggleLiveVideo');
   const flipBtn = $('btnLiveBuildFlip');
   const resetBtn = $('btnLiveBuildReset');
   const pip = $('liveCamPip');
   const video = $('liveBuildVideo');
 
+  const isBase = liveBuild.active && liveBuild.mode === 'base';
+  const isRefine = liveBuild.active && liveBuild.mode === 'refine';
+  const hasModel = Boolean(state.baseImage || Object.keys(liveBuild.bestFrames).length || state.scanFrames.length);
+  const remSec = isRefine ? Math.max(1, Math.ceil((liveBuild.refineEndsAt - Date.now()) / 1000)) : 5;
+
   if (startBtn) {
-    startBtn.classList.toggle('active', liveBuild.active);
-    startBtn.textContent = liveBuild.active ? '■ Done / Lock Model' : '● Start Recording';
+    startBtn.hidden = isRefine;
+    startBtn.classList.toggle('active', isBase);
+    startBtn.textContent = isBase ? '■ Done / Lock' : '● Base Model';
+  }
+  if (refineBtn) {
+    refineBtn.hidden = isBase || !hasModel;
+    refineBtn.classList.toggle('active', isRefine);
+    refineBtn.textContent = isRefine ? `■ Stop (${remSec}s)` : '↺ Refine Model (5s)';
   }
   if (vidBtn) {
     vidBtn.hidden = !liveBuild.active;
@@ -2026,14 +2045,23 @@ function getLiveUniqueFrames() {
 }
 
 function stopLiveBuild(lock = true) {
+  const wasMode = liveBuild.mode;
+  const improvedList = [...(liveBuild.refineImproved || [])];
   if (liveBuild.timer) {
     clearTimeout(liveBuild.timer);
     clearInterval(liveBuild.timer);
     liveBuild.timer = null;
   }
+  if (liveBuild.refineTimer) {
+    clearInterval(liveBuild.refineTimer);
+    liveBuild.refineTimer = null;
+  }
   stopStream(liveBuild.stream);
   liveBuild.stream = null;
   liveBuild.active = false;
+  liveBuild.mode = 'idle';
+  liveBuild.refineEndsAt = 0;
+  liveBuild.refineImproved = [];
   liveBuild.busy = false;
   liveBuild.showVideo = false;
   const video = $('liveBuildVideo');
@@ -2047,7 +2075,7 @@ function stopLiveBuild(lock = true) {
   if (lock) {
     const unique = getLiveUniqueFrames();
     const lockedCount = Object.keys(liveBuild.bestScores).length;
-    if (unique.length) {
+    if (unique.length && (wasMode !== 'refine' || improvedList.length > 0)) {
       state.scanFrames = [...unique].sort((a, b) => (a.analysis.yaw || 0) - (b.analysis.yaw || 0));
       const consensus = aggregateScanProfiles(unique) || state.analysis;
       state.analysis = consensus;
@@ -2057,10 +2085,26 @@ function stopLiveBuild(lock = true) {
     updateStage3dCard();
     renderLivePartsPanel(true);
     renderCanvas();
-    if (lockedCount > 0) {
-      showToast(state.lang === 'hi'
-        ? `मॉडल लॉक हुआ! ${lockedCount}/10 पार्ट्स लाइव चिपके।`
-        : `Model locked! ${lockedCount}/10 parts pasted live.`);
+    const isHi = state.lang === 'hi';
+    if (wasMode === 'refine') {
+      if (improvedList.length > 0) {
+        const summary = [...new Set(improvedList)].slice(0, 4).join(', ');
+        const msg = isHi
+          ? `मॉडल रिफाइन हुआ: ${summary}`
+          : `Model refined: ${summary}`;
+        setLiveBuildAlert(msg, 'success');
+        showToast(msg);
+      } else {
+        const msg = isHi
+          ? 'कोई नया या बेहतर चेहरा/पार्ट नहीं मिला — पुराना मॉडल सुरक्षित रखा गया।'
+          : 'No clearer face/part found — kept previous model unchanged.';
+        setLiveBuildAlert(msg, 'info');
+        showToast(msg);
+      }
+    } else if (lockedCount > 0) {
+      showToast(isHi
+        ? `बेस मॉडल लॉक हुआ! ${lockedCount}/10 पार्ट्स लाइव चिपके।`
+        : `Base Model locked! ${lockedCount}/10 parts pasted live.`);
     }
   }
 }
@@ -2112,11 +2156,20 @@ async function flipLiveBuildCamera() {
   }
 }
 
-async function startLiveBuild() {
+async function startRefineModel() {
   if (liveBuild.active) {
     stopLiveBuild(true);
     return;
   }
+  await startLiveBuild('refine', 5000);
+}
+
+async function startLiveBuild(mode = 'base', durationMs = 0) {
+  if (liveBuild.active) {
+    stopLiveBuild(true);
+    return;
+  }
+  const isRefine = mode === 'refine';
 
   try {
     // Close scan modal if open & immediately open the 3D card!
@@ -2129,7 +2182,7 @@ async function startLiveBuild() {
     state.mode3d = true;
     state.hairOn3D = false;
     head3d.showAtlas = false;
-    head3d.livePasteLabel = 'LIVE · Loading AI…';
+    head3d.livePasteLabel = isRefine ? 'REFINE (5s) · Preparing camera…' : 'BASE · Loading AI…';
     if ($('stage3dCard')) $('stage3dCard').hidden = false;
     if ($('livePartsPanel')) $('livePartsPanel').hidden = false;
     updateStage3dCard();
@@ -2190,13 +2243,35 @@ async function startLiveBuild() {
   }
 
   liveBuild.active = true;
+  liveBuild.mode = isRefine ? 'refine' : 'base';
   liveBuild.showVideo = false; // Keep tiny rendered element while hidden so mobile browsers keep decoding!
   liveBuild.busy = false;
   liveBuild.snapCount = 0;
   liveBuild.lastAlertMsg = '';
-  head3d.livePasteLabel = 'LIVE · Starting (1s pace)…';
+  liveBuild.refineImproved = [];
+  liveBuild.refineEndsAt = isRefine ? (Date.now() + (durationMs || 5000)) : 0;
+  head3d.livePasteLabel = isRefine
+    ? `REFINE ${Math.ceil((durationMs || 5000) / 1000)}s · Show face / left / right`
+    : 'BASE · Starting (1s pace)…';
   syncLiveBuildUI();
   renderCanvas();
+
+  if (isRefine) {
+    setLiveBuildAlert(
+      state.lang === 'hi'
+        ? 'रिफाइन स्कैन (5s): धीरे-धीरे आगे, बाएँ या दाएँ देखें — बेहतर चेहरा/कान/गाल मिलते ही अपडेट होगा।'
+        : 'Refine scan (5s): look straight, left, or right — only clearer parts will update.',
+      'info'
+    );
+    liveBuild.refineTimer = setInterval(() => {
+      if (!liveBuild.active || liveBuild.mode !== 'refine') return;
+      if (Date.now() >= liveBuild.refineEndsAt) {
+        stopLiveBuild(true);
+        return;
+      }
+      syncLiveBuildUI();
+    }, 250);
+  }
 
   const LIVE_INTERVAL_MS = 1000;
   const off = document.createElement('canvas');
@@ -2205,6 +2280,12 @@ async function startLiveBuild() {
     nose: 'Nose', mouth: 'Lips', cheekJawL: 'L Cheek', cheekJawR: 'R Cheek',
     chin: 'Chin', leftEar: 'L Ear', rightEar: 'R Ear',
   };
+  const partNiceHi = {
+    forehead: 'माथा', eyeBrowL: 'बाईं आँख', eyeBrowR: 'दाईं आँख',
+    nose: 'नाक', mouth: 'होंठ', cheekJawL: 'बायाँ गाल', cheekJawR: 'दायाँ गाल',
+    chin: 'चिन', leftEar: 'बायाँ कान', rightEar: 'दायाँ कान',
+  };
+  const remTag = () => (isRefine ? `REFINE ${Math.max(1, Math.ceil((liveBuild.refineEndsAt - Date.now()) / 1000))}s` : 'LIVE');
 
   const scheduleNextTick = (delayMs = LIVE_INTERVAL_MS) => {
     if (!liveBuild.active) return;
@@ -2214,6 +2295,10 @@ async function startLiveBuild() {
 
   const runOneLiveTick = async () => {
     if (!liveBuild.active) return;
+    if (isRefine && Date.now() >= liveBuild.refineEndsAt) {
+      stopLiveBuild(true);
+      return;
+    }
     if (!video || !isMediaPipeReady()) {
       scheduleNextTick(500);
       return;
@@ -2247,27 +2332,24 @@ async function startLiveBuild() {
       const view = classifyFaceView(mp.landmarks, mp);
       liveBuild.snapCount++;
 
-      if (liveBuild.lastAlertMsg) {
-        liveBuild.lastAlertMsg = '';
-        setLiveBuildAlert('');
-      }
-
       // Update optional live PiP overlay ONLY when user toggled Show Video ON
       if (liveBuild.showVideo) {
         drawLiveCameraParts($('liveBuildOverlay'), mp.landmarks, view);
       }
       const lockedTotal = Object.keys(liveBuild.bestScores).length;
-      if (!view.valid) {
-        head3d.livePasteLabel = `LIVE #${liveBuild.snapCount} · Face not centered (${lockedTotal}/10)`;
+      // Strict guard: ignore unrelated/blank/blurry/tiny frames completely so existing model stays safe!
+      if (!view.valid || (view.faceW || 0) < 0.14 || sharp < 6) {
+        head3d.livePasteLabel = `${remTag()} #${liveBuild.snapCount} · No clear face (${lockedTotal}/10)`;
         renderCanvas();
         return;
       }
 
       const partScores = scoreLivePartCandidates(view, mp, sharp);
+      const minGain = isRefine ? 2 : 4;
       const upgraded = [];
       for (const [partId, sc] of Object.entries(partScores)) {
         const prev = liveBuild.bestScores[partId] || 0;
-        if (prev === 0 || sc >= prev + 4) {
+        if (prev === 0 || sc >= prev + minGain) {
           upgraded.push({ partId, sc });
         }
       }
@@ -2306,8 +2388,25 @@ async function startLiveBuild() {
         const targetPitch = Math.max(-18, Math.min(20, (mp.pitch || 0) * 0.4 + 4));
         const topUp = upgraded.sort((a, b) => b.sc - a.sc)[0];
         const newLocked = Object.keys(liveBuild.bestScores).length;
+        const isHi = state.lang === 'hi';
+        const topLabel = isHi ? (partNiceHi[topUp.partId] || topUp.partId) : (partNice[topUp.partId] || topUp.partId);
+        const sideLabel = view.isNegSide
+          ? (isHi ? 'लेफ्ट साइड/कान मिला!' : 'Left Face / Ear Found!')
+          : view.isPosSide
+            ? (isHi ? 'राइट साइड/कान मिला!' : 'Right Face / Ear Found!')
+            : (isHi ? 'फ्रंट फेस मिला!' : 'Front Face Found!');
 
-        head3d.livePasteLabel = `LIVE #${liveBuild.snapCount} · ${partNice[topUp.partId] || topUp.partId} ${topUp.sc}% (${newLocked}/10)`;
+        if (isRefine) {
+          liveBuild.refineImproved.push(topLabel);
+          const note = `${sideLabel} → ${topLabel} (${topUp.sc}%)`;
+          setLiveBuildAlert(note, 'success');
+          showToast(note);
+        } else if (upgraded.some((u) => u.partId === 'leftEar' || u.partId === 'rightEar')) {
+          const note = isHi ? `${sideLabel} (${topLabel} ${topUp.sc}%)` : `${sideLabel} (${topLabel} ${topUp.sc}%)`;
+          setLiveBuildAlert(note, 'success');
+        }
+
+        head3d.livePasteLabel = `${remTag()} #${liveBuild.snapCount} · ${partNice[topUp.partId] || topUp.partId} ${topUp.sc}% (${newLocked}/10)`;
         head3d.setPose(targetYaw, targetPitch);
         // Skip repeated hair_segmenter.tflite during live ticks (runs once on lock!)
         head3d.buildAtlas(unique, state.analysis, { skipHairSeg: true });
@@ -2316,7 +2415,7 @@ async function startLiveBuild() {
         renderCanvas();
         syncLiveBuildUI();
       } else {
-        head3d.livePasteLabel = `LIVE #${liveBuild.snapCount} · ${lockedTotal}/10 parts`;
+        head3d.livePasteLabel = `${remTag()} #${liveBuild.snapCount} · Same/clear (${lockedTotal}/10)`;
         renderCanvas();
       }
     } catch (err) {
@@ -2328,7 +2427,9 @@ async function startLiveBuild() {
       }
     } finally {
       liveBuild.busy = false;
-      scheduleNextTick(LIVE_INTERVAL_MS);
+      if (!isRefine || Date.now() < liveBuild.refineEndsAt) {
+        scheduleNextTick(LIVE_INTERVAL_MS);
+      }
     }
   };
 
@@ -3210,8 +3311,9 @@ function bindEvents() {
   $('btnScanMode8')?.addEventListener('click', () => switchScanMode('full8'));
   $('btnScanMode5')?.addEventListener('click', () => switchScanMode('quick5'));
   $('btnFlipScanCam')?.addEventListener('click', flipScanCamera);
-  $('btnOneVideoStart')?.addEventListener('click', () => startLiveBuild());
-  $('btnLiveBuildStart')?.addEventListener('click', () => startLiveBuild());
+  $('btnOneVideoStart')?.addEventListener('click', () => startLiveBuild('base'));
+  $('btnLiveBuildStart')?.addEventListener('click', () => startLiveBuild('base'));
+  $('btnRefineModel')?.addEventListener('click', () => startRefineModel());
   $('btnToggleLiveVideo')?.addEventListener('click', () => toggleLiveBuildVideo());
   $('btnLiveBuildFlip')?.addEventListener('click', () => flipLiveBuildCamera());
   $('btnLiveBuildReset')?.addEventListener('click', () => resetLiveBuildParts());

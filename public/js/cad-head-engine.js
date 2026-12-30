@@ -507,30 +507,111 @@ function appendSculptedEar(pos, norm, uv, idx, wireArr, side, ex, ey, ez) {
 }
 
 /**
- * Builds the Stage 2 3D Hair Shell mesh closely tailored to the standard lofted cranium
- * (covers hairline, temples, crown, parietal sides, and occipital back down to nape!).
+/**
+ * Returns the exact anatomical dimensions of the morphed 3D head bust so hair
+ * shells & front PNG overlays lock tightly to the user's real skull size!
  */
-export function buildStandardHairShell(gl, morph, radiusMul = 1.065, segLon = 48) {
+export function measureHeadBustDimensions(morph) {
   const wm = morph?.widthMul || 1.0;
   const hm = morph?.heightMul || 1.0;
   const dm = morph?.depthMul || 1.0;
   const fm = morph?.foreheadScale || 1.0;
+  const nm = morph?.neckScale || 1.0;
+  const hScale = 0.94 + (hm - 1.0) * 0.65;
 
-  // Tailored outside the cranium rings of buildStandardHeadBust with realistic hair
-  // volume all 360° around (crown dome, temples, parietal sides, occiput back, & nape)
-  // plus flared lower rings for long cascading hairstyles!
+  const headHalfWidth = 0.79 * wm;
+  const foreheadHalfWidth = 0.77 * wm * fm;
+  const depthFront = 0.74 * dm;
+  const depthBack = 0.90 * dm;
+  const crownTopY = 1.40 * hScale;
+  const hairlineY = 0.74 * hScale;
+  const templeY = 0.42 * hScale;
+  const earY = 0.12 * hScale;
+  const napeY = -0.56;
+  const neckRadius = 0.42 * nm;
+
+  return {
+    wm, hm, dm, fm, nm, hScale,
+    headHalfWidth,
+    foreheadHalfWidth,
+    depthFront,
+    depthBack,
+    crownTopY,
+    hairlineY,
+    templeY,
+    earY,
+    napeY,
+    neckRadius,
+    foreheadRatio: foreheadHalfWidth / Math.max(0.4, headHalfWidth),
+  };
+}
+
+/**
+ * Derives 3D volume, crown lift, back taper/fade, length drop & sculpted wave
+ * amplitude from a hairstyle's catalog entry (`id`, `length`, `texture`).
+ */
+export function getStyleHair3DProfile(style) {
+  const id = typeof style === 'string' ? style : (style?.id || '');
+  const length = (typeof style === 'object' ? style?.length : '') || 'short';
+  const texture = (typeof style === 'object' ? style?.texture : '') || 'straight';
+
+  const presets = {
+    'pompadour-fade':   { crownLift: 0.14, sideScale: 0.985, backScale: 1.00, waveAmp: 0.012, napeV: 0.69, fadeBand: true,  shortTrim: true,  mode: 'short-fade' },
+    'textured-quiff':   { crownLift: 0.11, sideScale: 0.99,  backScale: 1.01, waveAmp: 0.015, napeV: 0.69, fadeBand: true,  shortTrim: true,  mode: 'short-fade' },
+    'classic-sidepart': { crownLift: 0.05, sideScale: 0.995, backScale: 1.01, waveAmp: 0.004, napeV: 0.70, fadeBand: false, shortTrim: true,  mode: 'short-taper' },
+    'french-crop':      { crownLift: 0.04, sideScale: 0.985, backScale: 1.00, waveAmp: 0.007, napeV: 0.68, fadeBand: true,  shortTrim: true,  mode: 'short-fade' },
+    'slick-back':       { crownLift: 0.06, sideScale: 0.99,  backScale: 1.03, waveAmp: 0.004, napeV: 0.71, fadeBand: true,  shortTrim: true,  mode: 'medium-taper' },
+    'textured-pixie':   { crownLift: 0.07, sideScale: 1.00,  backScale: 1.02, waveAmp: 0.009, napeV: 0.70, fadeBand: false, shortTrim: true,  mode: 'short-taper' },
+    'curtain-flow':     { crownLift: 0.05, sideScale: 1.045, backScale: 1.055, waveAmp: 0.018, napeV: 0.79, fadeBand: false, shortTrim: false, mode: 'medium' },
+    'layered-bob':      { crownLift: 0.04, sideScale: 1.055, backScale: 1.055, waveAmp: 0.007, napeV: 0.80, fadeBand: false, shortTrim: false, mode: 'medium' },
+    'curtain-bangs':    { crownLift: 0.05, sideScale: 1.055, backScale: 1.065, waveAmp: 0.015, napeV: 0.84, fadeBand: false, shortTrim: false, mode: 'medium' },
+    'butterfly-layers': { crownLift: 0.06, sideScale: 1.08,  backScale: 1.09,  waveAmp: 0.022, napeV: 0.96, fadeBand: false, shortTrim: false, mode: 'long' },
+    'soft-waves':       { crownLift: 0.05, sideScale: 1.075, backScale: 1.09,  waveAmp: 0.025, napeV: 0.96, fadeBand: false, shortTrim: false, mode: 'long' },
+  };
+  if (presets[id]) return { id, length, texture, ...presets[id] };
+
+  const isLong = length === 'long';
+  const isMed = length === 'medium';
+  return {
+    id, length, texture,
+    crownLift: isLong ? 0.05 : 0.06,
+    sideScale: isLong ? 1.07 : isMed ? 1.04 : 0.995,
+    backScale: isLong ? 1.08 : isMed ? 1.05 : 1.01,
+    waveAmp: texture === 'wavy' ? 0.016 : 0.005,
+    napeV: isLong ? 0.96 : isMed ? 0.80 : 0.70,
+    fadeBand: false,
+    shortTrim: !isLong && !isMed,
+    mode: isLong ? 'long' : isMed ? 'medium' : 'short-taper',
+  };
+}
+
+/**
+ * Builds the Stage 2 3D Hair Shell mesh directly from the measured head bust
+ * dimensions and per-style 3D profile (front, crown, sides, occiput & nape!).
+ */
+export function buildStandardHairShell(gl, morph, radiusMul = 1.045, segLon = 48, profile = null) {
+  const dims = measureHeadBustDimensions(morph);
+  const { wm, hm, dm, fm } = dims;
+  const p = profile || getStyleHair3DProfile(null);
+
+  const sideM = p.sideScale || 1.0;
+  const backM = p.backScale || 1.0;
+  const lift = p.crownLift || 0.05;
+  const waveAmp = p.waveAmp || 0.004;
+
+  // Tailored directly outside buildStandardHeadBust rings using measured skull proportions
   const controlRings = [
-    [-1.16, 0.90 * wm, 0.74 * dm, 0.74 * dm, -0.14, 0.96], // shoulder-drape hem (long hair)
-    [-0.84, 0.78 * wm, 0.72 * dm, 0.71 * dm, -0.10, 0.84], // neck / lower cascade
-    [-0.56, 0.67 * wm, 0.69 * dm, 0.67 * dm, -0.07, 0.72], // chin / jaw / nape bottom rim
-    [-0.22, 0.77 * wm, 0.78 * dm, 0.78 * dm, -0.08, 0.60], // mid sideburn / lower back hair
-    [ 0.12, 0.82 * wm, 0.80 * dm, 0.88 * dm, -0.10, 0.50], // temple / ear arch / back hair
-    [ 0.44, 0.84 * wm * fm, 0.78 * dm, 0.94 * dm, -0.12, 0.39], // brow / hairline band
-    [ 0.76, 0.82 * wm * fm, 0.74 * dm, 0.96 * dm, -0.14, 0.28], // upper hairline / crown base
-    [ 1.07, 0.73 * wm, 0.64 * dm, 0.87 * dm, -0.15, 0.17], // full crown dome
-    [ 1.31, 0.53 * wm, 0.46 * dm, 0.65 * dm, -0.16, 0.08], // top dome
-    [ 1.44, 0.25 * wm, 0.21 * dm, 0.30 * dm, -0.16, 0.02], // apex ring
-    [ 1.49, 0.01, 0.01, 0.01, -0.16, 0.00], // crown apex
+    [-1.16, 0.90 * wm * sideM, 0.74 * dm, 0.75 * dm * backM, -0.14, 0.96], // shoulder-drape hem (long hair)
+    [-0.84, 0.78 * wm * sideM, 0.71 * dm, 0.72 * dm * backM, -0.10, 0.84], // neck / lower cascade
+    [-0.56, 0.67 * wm,         0.68 * dm, 0.67 * dm * backM, -0.07, 0.72], // chin / jaw / nape bottom rim
+    [-0.22, 0.77 * wm,         0.77 * dm, 0.78 * dm * backM, -0.08, 0.60], // mid sideburn / lower back hair
+    [ 0.12, 0.81 * wm * sideM, 0.79 * dm, 0.88 * dm * backM, -0.10, 0.50], // temple / ear arch / back hair
+    [ 0.44, 0.83 * wm * fm * sideM, 0.77 * dm, 0.93 * dm * backM, -0.12, 0.39], // brow / hairline band
+    [ 0.76, 0.81 * wm * fm,    0.73 * dm, 0.95 * dm * backM, -0.14, 0.28], // upper hairline / crown base
+    [ 1.07 + lift * 0.55, 0.72 * wm, 0.63 * dm, 0.86 * dm * backM, -0.15, 0.17], // full crown dome
+    [ 1.31 + lift * 0.85, 0.52 * wm, 0.45 * dm, 0.64 * dm * backM, -0.16, 0.08], // top dome
+    [ 1.44 + lift,        0.24 * wm, 0.20 * dm, 0.29 * dm * backM, -0.16, 0.02], // apex ring
+    [ 1.49 + lift,        0.01,      0.01,      0.01,              -0.16, 0.00], // crown apex
   ];
 
   // Subdivide each vertical span smoothly so the crown/side/back silhouette is silky-round!
@@ -541,8 +622,7 @@ export function buildStandardHairShell(gl, morph, radiusMul = 1.065, segLon = 48
     rings.push(a);
     const mid = a.map((val, k) => {
       const m = (val + b[k]) * 0.5;
-      // Gentle outward dome curvature on upper crown/back (indices 1..3)
-      if (i >= 4 && (k === 1 || k === 2 || k === 3)) return m * 1.03;
+      if (i >= 4 && (k === 1 || k === 2 || k === 3)) return m * 1.028;
       return m;
     });
     rings.push(mid);
@@ -559,19 +639,23 @@ export function buildStandardHairShell(gl, morph, radiusMul = 1.065, segLon = 48
     const [rawY, rx, rzF, rzB, zc, v] = rings[r];
     const baseY = rawY * (rawY >= -0.4 ? (0.95 + (hm - 1.0) * 0.65) : 1.0);
     // Lift crown smoothly upward with radiusMul while keeping nape anchored snugly near neck
-    const yScale = rawY >= 0.0 ? (1.0 + (radiusMul - 1.0) * 0.85) : 1.0;
+    const yScale = rawY >= 0.0 ? (1.0 + (radiusMul - 1.0) * 0.82) : 1.0;
     const y = rawY >= 0.0 ? centerY + (baseY - centerY) * yScale : baseY;
+    const waveMask = v > 0.14 && v < 0.88 ? Math.sin(((v - 0.14) / 0.74) * Math.PI) : 0;
     for (let s = 0; s <= segLon; s++) {
       const u = s / segLon;
       const theta = (u - 0.5) * Math.PI * 2;
       const sinT = Math.sin(theta), cosT = Math.cos(theta);
       const rz = cosT >= 0 ? rzF : rzB;
-      // Smooth forward lift at front hairline & subtle side/back volume without boxy ridges
-      const frontLift = (cosT > 0.15 && rawY > 0.18) ? (cosT - 0.15) * 0.05 : 0.0;
-      const sideBoost = Math.abs(sinT) * (rawY >= -0.22 && rawY <= 1.25 ? 0.025 : 0.0);
-      const backBoost = (cosT < -0.1 && rawY >= -0.45 && rawY <= 1.25) ? (-cosT) * 0.028 : 0.0;
-      const x = sinT * (rx * radiusMul + sideBoost);
-      const z = zc + cosT * (rz * radiusMul + backBoost) + frontLift;
+      // Subtle 3D sculpted wave ripples on sides & back for wavy/textured styles (2π-periodic!)
+      const backOrSide = cosT < 0.35 ? Math.min(1, (0.35 - cosT) / 0.75) : 0;
+      const ripple = waveAmp * waveMask * backOrSide * (Math.sin(theta * 6 + v * 11) * 0.65 + Math.cos(theta * 4 - v * 7) * 0.35);
+      // Smooth forward lift at front hairline & subtle side/back volume locked to skull
+      const frontLift = (cosT > 0.15 && rawY > 0.18) ? (cosT - 0.15) * (0.048 + lift * 0.22) : 0.0;
+      const sideBoost = Math.abs(sinT) * (rawY >= -0.22 && rawY <= 1.25 ? 0.024 : 0.0);
+      const backBoost = (cosT < -0.1 && rawY >= -0.45 && rawY <= 1.25) ? (-cosT) * 0.026 : 0.0;
+      const x = sinT * (rx * radiusMul + sideBoost + ripple);
+      const z = zc + cosT * (rz * radiusMul + backBoost + ripple) + frontLift;
       pos.push(x, y, z);
       const l = Math.hypot(x, y - 0.2, z - zc) || 1;
       norm.push(x / l, (y - 0.2) / l, (z - zc) / l);

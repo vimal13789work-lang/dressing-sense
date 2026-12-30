@@ -138,7 +138,8 @@
       <!-- 2-Stage Offline 3D Head Builder Card -->
       <div class="stage3d-card" id="stage3dCard" hidden>
         <div class="live-build-bar" id="liveBuildBar">
-          <button type="button" class="mini-chip live-rec-btn" id="btnLiveBuildStart">● Start Recording</button>
+          <button type="button" class="mini-chip live-rec-btn" id="btnLiveBuildStart" title="First-time 3D scan: Front, Left & Right">● Base Model</button>
+          <button type="button" class="mini-chip live-refine-btn" id="btnRefineModel" title="5-second re-scan to refine Front, Left, Right, Cheeks or Ears" hidden>↺ Refine Model (5s)</button>
           <button type="button" class="mini-chip" id="btnToggleLiveVideo" aria-pressed="false" hidden>Show Video</button>
           <button type="button" class="mini-chip" id="btnLiveBuildFlip" title="Flip Front / Rear Camera" hidden>⇄</button>
           <button type="button" class="mini-chip" id="btnLiveBuildReset" title="Reset captured parts" hidden>↺ Reset</button>

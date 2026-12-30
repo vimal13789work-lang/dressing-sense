@@ -312,12 +312,36 @@ body.focus-mode .panel-section, body.focus-mode .quick-strip { display: none; }
 .live-rec-btn.active {
   background: #1c7d4d; border-color: #16663f; color: #fff;
 }
+.live-refine-btn {
+  background: #f5efe6; color: #5f4222; border-color: #c8a277; font-weight: 700; padding: 6px 11px;
+}
+.live-refine-btn.active {
+  background: #1f6f9f; border-color: #17557a; color: #fff;
+}
+[data-theme="dark"] .live-refine-btn {
+  background: rgba(166, 118, 66, 0.16); color: #f0d7b8; border-color: rgba(200, 162, 119, 0.45);
+}
+[data-theme="dark"] .live-refine-btn.active {
+  background: #1f6f9f; border-color: #3a92c7; color: #fff;
+}
 .live-build-alert {
   font-size: 11px; color: #8c2d25; background: #fdeceb; border: 1px solid #f4c2be;
   padding: 6px 9px; border-radius: 9px;
 }
+.live-build-alert.success {
+  color: #145a38; background: #e8f7ef; border-color: #9ddcb9;
+}
+.live-build-alert.info {
+  color: #214e6e; background: #e9f3fb; border-color: #a9cfe8;
+}
 [data-theme="dark"] .live-build-alert {
   color: #ffb8b2; background: rgba(180, 50, 40, 0.18); border-color: rgba(235, 110, 100, 0.35);
+}
+[data-theme="dark"] .live-build-alert.success {
+  color: #8be2b4; background: rgba(28, 125, 77, 0.22); border-color: rgba(100, 210, 150, 0.35);
+}
+[data-theme="dark"] .live-build-alert.info {
+  color: #9dd2f6; background: rgba(31, 111, 159, 0.22); border-color: rgba(110, 180, 230, 0.35);
 }
 
 /* 3D Scan Scrubber */
