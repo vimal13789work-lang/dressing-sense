@@ -140,6 +140,8 @@
         <div class="live-build-bar" id="liveBuildBar">
           <button type="button" class="mini-chip live-rec-btn" id="btnLiveBuildStart" title="First-time 3D scan: Front, Left & Right">● Base Model</button>
           <button type="button" class="mini-chip live-refine-btn" id="btnRefineModel" title="5-second re-scan to refine Front, Left, Right, Cheeks or Ears" hidden>↺ Refine Model (5s)</button>
+          <button type="button" class="mini-chip live-addphoto-btn" id="btnAddPartPhoto" title="Check a photo & choose which detected parts to attach">＋ Check Photo</button>
+          <input type="file" id="partPhotoInput" accept="image/*" hidden />
           <button type="button" class="mini-chip" id="btnToggleLiveVideo" aria-pressed="false" hidden>Show Video</button>
           <button type="button" class="mini-chip" id="btnLiveBuildFlip" title="Flip Front / Rear Camera" hidden>⇄</button>
           <button type="button" class="mini-chip" id="btnLiveBuildReset" title="Reset captured parts" hidden>↺ Reset</button>
@@ -1087,6 +1089,25 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Map Found — Part Attach Confirmation Popup -->
+  <div class="modal-backdrop" id="partAttachModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="partAttachTitle">
+      <div class="modal-head">
+        <h3 id="partAttachTitle">Map Found — Attach to 3D Head?</h3>
+        <button type="button" class="modal-close" id="btnAttachPartsClose" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <span class="attach-meta-pill" id="partAttachMeta">Detected view</span>
+        <p id="partAttachDesc" style="margin:0 0 10px;font-size:12px;color:var(--muted);">Select which detected parts you want to attach. Unchecked parts keep your current 3D model unchanged.</p>
+        <div class="attach-parts-grid" id="partAttachGrid"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="mini-chip" id="btnAttachPartsNo">No, Skip</button>
+        <button type="button" class="mini-chip mini-chip-accent" id="btnAttachPartsYes">Yes, Attach</button>
       </div>
     </div>
   </div>

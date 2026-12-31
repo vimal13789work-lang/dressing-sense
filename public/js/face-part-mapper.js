@@ -57,7 +57,13 @@ export function classifyFaceView(landmarks, analysis = {}) {
   const rightSpan = Math.abs(lmCheekPos.x - lmNose.x);
 
   const yawEst = Math.round(Math.max(-85, Math.min(85, -noseOffset * 95)));
-  const isFront = Math.abs(noseOffset) <= 0.16 && Math.abs(analysis.pitch || 0) <= 22;
+  const pitchEst = Math.round(Number(analysis.pitch) || 0);
+  const inBounds = lmNose.x > 0.03 && lmNose.x < 0.97 && lmNose.y > 0.03 && lmNose.y < 0.97;
+  const wellFramed = faceW >= 0.12 && faceH >= 0.15 && inBounds;
+
+  const isUp = pitchEst >= 18 && Math.abs(noseOffset) <= 0.28;
+  const isDown = pitchEst <= -18 && Math.abs(noseOffset) <= 0.28;
+  const isFront = !isUp && !isDown && Math.abs(noseOffset) <= 0.16;
   const isNegSide = noseOffset >= 0.16 && leftSpan > rightSpan * 1.18;
   const isPosSide = noseOffset <= -0.16 && rightSpan > leftSpan * 1.18;
 
@@ -73,19 +79,45 @@ export function classifyFaceView(landmarks, analysis = {}) {
   const mouthNeutral = clamp(1.0 - lipGap * 14 - jawOpen * 0.8, 0.05, 1.0);
 
   let side = 'front';
-  if (isNegSide) side = 'negSide';
-  else if (isPosSide) side = 'posSide';
+  let viewLabelEn = 'Front Face';
+  let viewLabelHi = 'फ्रंट फेस';
+  if (!wellFramed) {
+    side = 'invalid';
+    viewLabelEn = 'Face Too Small / Cut Off';
+    viewLabelHi = 'चेहरा छोटा या कटा हुआ है';
+  } else if (isNegSide) {
+    side = 'left';
+    viewLabelEn = 'Left Side';
+    viewLabelHi = 'लेफ्ट साइड';
+  } else if (isPosSide) {
+    side = 'right';
+    viewLabelEn = 'Right Side';
+    viewLabelHi = 'राइट साइड';
+  } else if (isUp) {
+    side = 'up';
+    viewLabelEn = 'Up / Forehead';
+    viewLabelHi = 'ऊपर / माथा';
+  } else if (isDown) {
+    side = 'down';
+    viewLabelEn = 'Down / Chin';
+    viewLabelHi = 'नीचे / चिन';
+  }
 
   return {
-    valid: true,
+    valid: wellFramed,
     side,
+    viewLabelEn,
+    viewLabelHi,
     noseOffset: Number(noseOffset.toFixed(3)),
     leftSpan: Number(leftSpan.toFixed(3)),
     rightSpan: Number(rightSpan.toFixed(3)),
     faceW,
     faceH,
     yawEst,
+    pitchEst,
     isFront,
+    isUp,
+    isDown,
     isNegSide,
     isPosSide,
     eyeOpenLeft,
@@ -228,7 +260,7 @@ export function sampleCleanSkinTone(frame) {
 /**
  * Selects the BEST verified frame independently for EVERY facial part!
  */
-export function selectBestFramesPerPart(classifiedFrames) {
+export function selectBestFramesPerPart(classifiedFrames, partOverrides = null) {
   const valid = classifiedFrames.filter((e) => e.view.valid && e.frame?.image);
   if (!valid.length) return null;
 
@@ -241,13 +273,18 @@ export function selectBestFramesPerPart(classifiedFrames) {
     .sort((a, b) => Math.abs(a.view.noseOffset + 0.34) - Math.abs(b.view.noseOffset + 0.34));
 
   const pickBest = (scoreFn) => [...valid].sort((a, b) => scoreFn(b) - scoreFn(a))[0];
+  const ov = partOverrides || {};
 
-  const eyeBrowL = pickBest((e) => e.view.eyeOpenLeft - Math.abs(e.view.noseOffset) * 1.1);
-  const eyeBrowR = pickBest((e) => e.view.eyeOpenRight - Math.abs(e.view.noseOffset) * 1.1);
-  const nose = bestFront;
-  const mouth = pickBest((e) => e.view.mouthNeutral - Math.abs(e.view.noseOffset) * 1.4);
-  const forehead = bestFront;
-  const chin = pickBest((e) => 0.8 - Math.abs(e.view.noseOffset) * 1.5 + Math.max(0, (e.frame.analysis.pitch || 0) * 0.01));
+  const forehead = ov.forehead?.frame?.image ? ov.forehead : bestFront;
+  const eyeBrowL = ov.eyeBrowL?.frame?.image ? ov.eyeBrowL : pickBest((e) => e.view.eyeOpenLeft - Math.abs(e.view.noseOffset) * 1.1);
+  const eyeBrowR = ov.eyeBrowR?.frame?.image ? ov.eyeBrowR : pickBest((e) => e.view.eyeOpenRight - Math.abs(e.view.noseOffset) * 1.1);
+  const nose = ov.nose?.frame?.image ? ov.nose : bestFront;
+  const mouth = ov.mouth?.frame?.image ? ov.mouth : pickBest((e) => e.view.mouthNeutral - Math.abs(e.view.noseOffset) * 1.4);
+  const chin = ov.chin?.frame?.image ? ov.chin : pickBest((e) => 0.8 - Math.abs(e.view.noseOffset) * 1.5 + Math.max(0, (e.frame.analysis.pitch || 0) * 0.01));
+  const cheekJawL = ov.cheekJawL?.frame?.image ? ov.cheekJawL : (negCandidates[0] || bestFront);
+  const cheekJawR = ov.cheekJawR?.frame?.image ? ov.cheekJawR : (posCandidates[0] || bestFront);
+  const sideNeg = ov.cheekJawL?.view?.isNegSide ? ov.cheekJawL : (negCandidates[0] || null);
+  const sidePos = ov.cheekJawR?.view?.isPosSide ? ov.cheekJawR : (posCandidates[0] || null);
 
   return {
     primary: bestFront,
@@ -257,15 +294,15 @@ export function selectBestFramesPerPart(classifiedFrames) {
     nose,
     mouth,
     chin,
-    cheekJawL: bestFront,
-    cheekJawR: bestFront,
-    sideNeg: negCandidates[0] || null, // Verified viewer-left (-X) cheek/jaw/ear source
-    sidePos: posCandidates[0] || null, // Verified viewer-right (+X) cheek/jaw/ear source
+    cheekJawL,
+    cheekJawR,
+    sideNeg, // Verified viewer-left (-X) cheek/jaw/ear source
+    sidePos, // Verified viewer-right (+X) cheek/jaw/ear source
     report: {
       totalValidated: valid.length,
       primaryYaw: bestFront.view.yawEst,
-      hasNegSide: Boolean(negCandidates[0]),
-      hasPosSide: Boolean(posCandidates[0]),
+      hasNegSide: Boolean(sideNeg),
+      hasPosSide: Boolean(sidePos),
       mouthNeutralPct: Math.round(mouth.view.mouthNeutral * 100),
     },
   };
@@ -277,8 +314,8 @@ export function selectBestFramesPerPart(classifiedFrames) {
  * landmark coordinates directly into its fixed canonical OBJ UV coordinates.
  * Result: IMPOSSIBLE for an ear, mouth, eye, or nose to land in the wrong place!
  */
-export function bakePartByPartCanonicalFace(classifiedFrames, canonUVs, skinHex = '#be8d6c') {
-  const picks = selectBestFramesPerPart(classifiedFrames);
+export function bakePartByPartCanonicalFace(classifiedFrames, canonUVs, skinHex = '#be8d6c', partOverrides = null) {
+  const picks = selectBestFramesPerPart(classifiedFrames, partOverrides);
   if (!picks || !canonUVs || canonUVs.length < 468 * 2) return null;
 
   const size = 1024;
@@ -546,12 +583,14 @@ export function bakePartByPartCanonicalFace(classifiedFrames, canonUVs, skinHex 
  * If an ear is NOT clearly visible or fails skin-likeness validation, returns a clean
  * sculpted skin-tone ear texture — NEVER pastes a mouth/wall/hair onto an ear!
  */
-export function buildVerifiedEarTextures(classifiedFrames, skinHex = '#be8d6c') {
+export function buildVerifiedEarTextures(classifiedFrames, skinHex = '#be8d6c', earOverrides = null) {
   const tryExtractSide = (sideKey) => {
-    const candidates = classifiedFrames
+    const ovEntry = sideKey === 'neg' ? earOverrides?.leftEar : earOverrides?.rightEar;
+    const pool = classifiedFrames
       .filter((e) => e.view.valid && e.frame?.image && (sideKey === 'neg' ? e.view.isNegSide : e.view.isPosSide))
-      .filter((e) => Math.abs(e.view.noseOffset) >= 0.22)
+      .filter((e) => Math.abs(e.view.noseOffset) >= 0.20)
       .sort((a, b) => Math.abs(b.view.noseOffset) - Math.abs(a.view.noseOffset));
+    const candidates = ovEntry?.frame?.image ? [ovEntry, ...pool.filter((p) => p !== ovEntry)] : pool;
 
     const targetRGB = hexToRgb(skinHex);
     for (const entry of candidates) {
@@ -583,8 +622,6 @@ export function buildVerifiedEarTextures(classifiedFrames, skinHex = '#be8d6c') 
       const pctx = patch.getContext('2d');
 
       // Flip horizontally when needed so u=1 ALWAYS faces the cheek (+Z) on the 3D ear!
-      // For sideKey='neg' (-X), cheek is on the RIGHT side of ear crop -> already u=1!
-      // For sideKey='pos' (+X), cheek is on the LEFT side of ear crop -> flip horizontally!
       pctx.save();
       if (sideKey === 'pos') {
         pctx.translate(256, 0);
@@ -593,19 +630,25 @@ export function buildVerifiedEarTextures(classifiedFrames, skinHex = '#be8d6c') 
       pctx.drawImage(img, sx, sy, earW, earH, 0, 0, 256, 256);
       pctx.restore();
 
-      // Validate that extracted pixels actually resemble user's skin/ear tone (not wall or hair)
+      // Validate BOTH skin likeness AND real ear texture variance (rejects flat beige walls!)
       const data = pctx.getImageData(48, 48, 160, 160).data;
       let skinLike = 0;
       let total = 0;
+      let lumSum = 0;
+      let lumSq = 0;
       for (let i = 0; i < data.length; i += 16) {
         const r = data[i], g = data[i + 1], b = data[i + 2];
         const lum = r * 0.299 + g * 0.587 + b * 0.114;
         total++;
+        lumSum += lum;
+        lumSq += lum * lum;
         const dist = Math.hypot(r - targetRGB[0], g - targetRGB[1], b - targetRGB[2]);
-        if (lum > 30 && lum < 236 && dist < 92 && r >= b * 0.96) skinLike++;
+        if (lum > 26 && lum < 238 && dist < 96 && r >= b * 0.94) skinLike++;
       }
       const ratio = total ? skinLike / total : 0;
-      if (ratio < 0.34) continue; // Reject background wall, dark hair, or wrong crop!
+      const meanLum = total ? lumSum / total : 0;
+      const stdDev = total ? Math.sqrt(Math.max(0, lumSq / total - meanLum * meanLum)) : 0;
+      if (entry !== ovEntry && (ratio < 0.32 || stdDev < 8)) continue;
 
       // Blend extracted ear smoothly over matching skin-tone base with feathered border
       const finalEar = buildFallbackEarTexture(skinHex);
@@ -624,7 +667,7 @@ export function buildVerifiedEarTextures(classifiedFrames, skinHex = '#be8d6c') 
       mctx.fillRect(0, 0, 256, 256);
 
       fctx.drawImage(masked, 0, 0);
-      return { canvas: finalEar, verified: true, confidence: Math.round(ratio * 100) };
+      return { canvas: finalEar, verified: true, confidence: Math.round(clamp(ratio * 100, 35, 99)) };
     }
     return { canvas: buildFallbackEarTexture(skinHex), verified: false, confidence: 0 };
   };
@@ -879,12 +922,202 @@ export function scoreLivePartCandidates(view, analysis = {}, sharpness = 12) {
     scores.cheekJawR = Math.round(100 * sharpN * sideFit);
     if (view.noseOffset <= -0.22) scores.rightEar = Math.round(100 * sharpN * sideFit);
   }
+  if (view.isUp) {
+    scores.forehead = Math.max(scores.forehead || 0, Math.round(92 * sharpN * (0.65 + frontness * 0.35)));
+  }
+  if (view.isDown) {
+    scores.chin = Math.max(scores.chin || 0, Math.round(92 * sharpN * (0.65 + frontness * 0.35)));
+  }
   if (view.isFront) {
     // Allow front frame to seed cheeks softly until a true side profile arrives
     scores.cheekJawL = Math.max(scores.cheekJawL || 0, Math.round(45 * sharpN * frontness));
     scores.cheekJawR = Math.max(scores.cheekJawR || 0, Math.round(45 * sharpN * frontness));
   }
   return scores;
+}
+
+const PART_LABELS = {
+  forehead:  { en: 'Forehead',    hi: 'माथा' },
+  eyeBrowL:  { en: 'Left Eye',    hi: 'बाईं आँख' },
+  eyeBrowR:  { en: 'Right Eye',   hi: 'दाईं आँख' },
+  nose:      { en: 'Nose',        hi: 'नाक' },
+  mouth:     { en: 'Lips',        hi: 'होंठ' },
+  cheekJawL: { en: 'Left Cheek',  hi: 'बायाँ गाल' },
+  cheekJawR: { en: 'Right Cheek', hi: 'दायाँ गाल' },
+  chin:      { en: 'Chin',        hi: 'चिन' },
+  leftEar:   { en: 'Left Ear',    hi: 'बायाँ कान' },
+  rightEar:  { en: 'Right Ear',   hi: 'दायाँ कान' },
+};
+
+/**
+ * Unified photo validator & part-detector for the 3D Attach popup.
+ * Rejects dark/overexposed, blurry, blank, or non-face images cleanly and returns
+ * cropped 72×72 previews + confidence scores for every usable part found!
+ */
+export function analyzePhotoFor3DAttach(imageEl, analysis = {}, sharpness = 12, existingScores = {}) {
+  if (!imageEl) {
+    return { valid: false, side: 'invalid', reasonEn: 'Photo could not be read.', reasonHi: 'फोटो पढ़ी नहीं जा सकी।', candidates: [] };
+  }
+
+  // 1. Check basic exposure/brightness (rejects black lens cover / blown-out white flash)
+  try {
+    const tc = document.createElement('canvas');
+    tc.width = 48; tc.height = 48;
+    const tctx = tc.getContext('2d');
+    tctx.drawImage(imageEl, 0, 0, 48, 48);
+    const px = tctx.getImageData(0, 0, 48, 48).data;
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+    const mean = sum / (px.length / 4);
+    if (mean < 22) {
+      return { valid: false, side: 'invalid', reasonEn: 'Photo is too dark — invalid.', reasonHi: 'फोटो बहुत अंधेरी है — इनवैलिड।', candidates: [] };
+    }
+    if (mean > 240) {
+      return { valid: false, side: 'invalid', reasonEn: 'Photo is overexposed/white — invalid.', reasonHi: 'फोटो बहुत ज़्यादा सफ़ेद/ओवरएक्सपोज़्ड है — इनवैलिड।', candidates: [] };
+    }
+  } catch {}
+
+  // 2. Check sharpness / blur
+  const sharpVal = Number(sharpness) || 0;
+  if (sharpVal > 0 && sharpVal < 5.5) {
+    return { valid: false, side: 'invalid', reasonEn: 'Photo is blurry/shaky — invalid.', reasonHi: 'फोटो धुंधली/हिली हुई है — इनवैलिड।', candidates: [] };
+  }
+
+  // 3. Landmark geometry & view classification
+  const lm = analysis?.landmarks;
+  const view = classifyFaceView(lm, analysis);
+  if (!view.valid) {
+    // Allow genuine hair/crown-only photos when no face is visible
+    if (validateOptionalHairPhoto({ image: imageEl, analysis })) {
+      return {
+        valid: true,
+        side: 'up',
+        view,
+        viewLabelEn: 'Top / Hair Crown',
+        viewLabelHi: 'ऊपर / हेयर क्राउन',
+        yawEst: 0,
+        pitchEst: 55,
+        sharpness: Math.round(sharpVal),
+        candidates: [{
+          id: 'hairCrown',
+          labelEn: 'Hair / Crown',
+          labelHi: 'बाल / क्राउन',
+          score: 78,
+          prevScore: 0,
+          isBetter: true,
+          isHair: true,
+          dataUrl: cropRectDataUrl(imageEl, 0.20, 0.15, 0.80, 0.75),
+        }],
+      };
+    }
+    return {
+      valid: false,
+      side: 'invalid',
+      view,
+      reasonEn: !lm?.length ? 'No face detected — photo is invalid.' : 'Face is too small or cut off — photo is invalid.',
+      reasonHi: !lm?.length ? 'चेहरा नहीं मिला — फोटो इनवैलिड है।' : 'चेहरा बहुत छोटा या कटा हुआ है — फोटो इनवैलिड है।',
+      candidates: [],
+    };
+  }
+
+  // 4. Score & crop real 72×72 thumbnails of each detected part
+  const scores = scoreLivePartCandidates(view, analysis, sharpVal || 14);
+  const iw = imageEl.naturalWidth || imageEl.width || 640;
+  const ih = imageEl.naturalHeight || imageEl.height || 854;
+  const cropLmBox = (indices, pad = 0.03) => {
+    let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+    for (const idx of indices) {
+      const p = lm[idx];
+      if (!p) continue;
+      x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
+    }
+    if (x1 <= x0 || y1 <= y0) return cropRectDataUrl(imageEl, 0.2, 0.2, 0.8, 0.8);
+    return cropRectDataUrl(imageEl, x0 - pad, y0 - pad, x1 + pad, y1 + pad);
+  };
+  const cropEarThumb = (sideKey) => {
+    const cheek = sideKey === 'neg' ? lm[234] : lm[454];
+    const nose = lm[1];
+    const faceSpanY = Math.max(0.08, Math.abs(lm[152].y - lm[10].y));
+    const dirX = Math.sign(cheek.x - nose.x) || (sideKey === 'neg' ? -1 : 1);
+    const cx = cheek.x + dirX * faceSpanY * 0.14 * (ih / Math.max(1, iw));
+    const cy = cheek.y + faceSpanY * 0.03;
+    const hw = faceSpanY * 0.16 * (ih / Math.max(1, iw));
+    const hh = faceSpanY * 0.24;
+    return cropRectDataUrl(imageEl, cx - hw, cy - hh, cx + hw, cy + hh);
+  };
+
+  const partBoxMap = {
+    forehead:  () => cropLmBox([10, 67, 109, 338, 297, 70, 300], 0.035),
+    eyeBrowL:  () => cropLmBox([33, 133, 159, 145, 70, 107], 0.03),
+    eyeBrowR:  () => cropLmBox([362, 263, 386, 374, 300, 336], 0.03),
+    nose:      () => cropLmBox([168, 1, 2, 48, 278, 129, 358], 0.035),
+    mouth:     () => cropLmBox([61, 291, 0, 17, 13, 14], 0.035),
+    cheekJawL: () => cropLmBox([234, 127, 132, 172, 50, 117], 0.03),
+    cheekJawR: () => cropLmBox([454, 356, 361, 397, 280, 346], 0.03),
+    chin:      () => cropLmBox([152, 148, 377, 175, 17], 0.04),
+    leftEar:   () => cropEarThumb('neg'),
+    rightEar:  () => cropEarThumb('pos'),
+  };
+
+  const candidates = Object.entries(scores)
+    .filter(([, sc]) => sc >= 35)
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, score]) => {
+      const prevScore = Number(existingScores?.[id]) || 0;
+      const lbl = PART_LABELS[id] || { en: id, hi: id };
+      return {
+        id,
+        labelEn: lbl.en,
+        labelHi: lbl.hi,
+        score,
+        prevScore,
+        isBetter: prevScore === 0 || score >= prevScore + 2,
+        isEar: id === 'leftEar' || id === 'rightEar',
+        dataUrl: partBoxMap[id] ? partBoxMap[id]() : '',
+      };
+    });
+
+  if (!candidates.length) {
+    return {
+      valid: false,
+      side: 'invalid',
+      view,
+      reasonEn: 'No usable face part found in this photo.',
+      reasonHi: 'इस फोटो में कोई सही फेस पार्ट नहीं मिला।',
+      candidates: [],
+    };
+  }
+
+  return {
+    valid: true,
+    side: view.side,
+    view,
+    viewLabelEn: view.viewLabelEn,
+    viewLabelHi: view.viewLabelHi,
+    yawEst: view.yawEst,
+    pitchEst: view.pitchEst,
+    sharpness: Math.round(sharpVal),
+    candidates,
+  };
+}
+
+function cropRectDataUrl(img, x0, y0, x1, y1) {
+  try {
+    const iw = img.naturalWidth || img.width || 640;
+    const ih = img.naturalHeight || img.height || 854;
+    const sx = clamp(x0, 0, 0.96) * iw;
+    const sy = clamp(y0, 0, 0.96) * ih;
+    const sw = Math.max(12, (clamp(x1, 0.04, 1) - clamp(x0, 0, 0.96)) * iw);
+    const sh = Math.max(12, (clamp(y1, 0.04, 1) - clamp(y0, 0, 0.96)) * ih);
+    const c = document.createElement('canvas');
+    c.width = 72; c.height = 72;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, 72, 72);
+    return c.toDataURL('image/jpeg', 0.82);
+  } catch {
+    return '';
+  }
 }
 
 /**

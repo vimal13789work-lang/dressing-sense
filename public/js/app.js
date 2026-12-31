@@ -7,7 +7,7 @@ import { initMediaPipe, isMediaPipeReady, enrichAnalysisWithMediaPipe } from './
 import { StudioRenderer } from './renderer.js';
 import { OfflineHead3D } from './head3d.js';
 import { loadCanonicalFaceOBJ } from './cad-head-engine.js';
-import { classifyFaceView, classifyVideoAngleBucket, scoreLivePartCandidates } from './face-part-mapper.js';
+import { classifyFaceView, classifyVideoAngleBucket, scoreLivePartCandidates, analyzePhotoFor3DAttach } from './face-part-mapper.js';
 import { runRecommendationEngine, aggregateScanProfiles } from './recommendation-engine.js';
 import { AUTO_CATEGORIES, AUTO_OCCASIONS, AUTO_FEATURES, computeAutoPilot } from './auto-studio.js';
 import { initProSuite } from './pro-ui.js';
@@ -634,8 +634,8 @@ function selectStyle(styleId) {
   if (enteringHair3D) {
     state.hairOn3D = true;
     head3d.showAtlas = false;
-    updateStage3dCard();
   }
+  if (state.mode3d) updateStage3dCard();
   state.adjust.offsetX = 0;
   state.adjust.offsetY = 0;
   state.adjust.scale = 100;
@@ -1966,6 +1966,214 @@ function drawLiveCameraParts(overlay, landmarks, view) {
   if (view?.isPosSide) drawTag('R Ear', pt(454).x + 18, pt(454).y, '#ffd166');
 }
 
+/* ---------- Map Found — User-Approved Part Attach Popup ---------- */
+let pendingAttach = null;
+
+function openPartAttachModal(result, frameObj) {
+  const modal = $('partAttachModal');
+  const grid = $('partAttachGrid');
+  const meta = $('partAttachMeta');
+  const title = $('partAttachTitle');
+  const desc = $('partAttachDesc');
+  const yesBtn = $('btnAttachPartsYes');
+  const noBtn = $('btnAttachPartsNo');
+  if (!modal || !grid) return;
+
+  pendingAttach = { result, frameObj };
+  const isHi = state.lang === 'hi';
+  const viewLbl = isHi ? (result.viewLabelHi || result.viewLabelEn) : (result.viewLabelEn || result.side);
+  if (title) title.textContent = isHi ? 'मैप मिला — 3D हेड पर लगाएँ?' : 'Map Found — Attach to 3D Head?';
+  if (meta) meta.textContent = `${viewLbl} · ${result.candidates.length} part${result.candidates.length === 1 ? '' : 's'} · Sharpness ${result.sharpness || 'OK'}`;
+  if (desc) {
+    desc.textContent = isHi
+      ? 'जो पार्ट्स लगाने हैं उन्हें चेक रखें। अनचेक पार्ट्स पर आपका पुराना 3D मॉडल सुरक्षित रहेगा।'
+      : 'Check the parts you want to attach. Unchecked parts keep your current 3D model unchanged.';
+  }
+  if (yesBtn) yesBtn.textContent = isHi ? 'हाँ, लगा दो' : 'Yes, Attach';
+  if (noBtn) noBtn.textContent = isHi ? 'नहीं, छोड़ो' : 'No, Skip';
+
+  grid.innerHTML = '';
+  for (const c of result.candidates) {
+    const lbl = document.createElement('label');
+    const preChecked = c.isBetter || c.isEar || c.isHair;
+    lbl.className = `attach-part-card${preChecked ? ' checked' : ''}`;
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = c.id;
+    cb.checked = preChecked;
+    cb.addEventListener('change', () => lbl.classList.toggle('checked', cb.checked));
+
+    const img = document.createElement('img');
+    img.src = c.dataUrl || '';
+    img.alt = c.labelEn;
+
+    const name = document.createElement('strong');
+    name.textContent = isHi ? c.labelHi : c.labelEn;
+
+    const status = document.createElement('span');
+    if (c.prevScore === 0) {
+      status.className = 'attach-badge-better';
+      status.textContent = `${c.score}% · New`;
+    } else if (c.score >= c.prevScore + 2) {
+      status.className = 'attach-badge-better';
+      status.textContent = `${c.score}% ↑ (${c.prevScore}%)`;
+    } else {
+      status.textContent = `${c.score}% · Same`;
+    }
+
+    lbl.append(cb, img, name, status);
+    grid.appendChild(lbl);
+  }
+  modal.hidden = false;
+}
+
+function closePartAttachModal(skipped = false) {
+  const modal = $('partAttachModal');
+  if (modal) modal.hidden = true;
+  if (skipped && pendingAttach) {
+    const isHi = state.lang === 'hi';
+    const msg = isHi
+      ? 'छोड़ दिया गया — आपका पुराना 3D मॉडल वैसा ही सुरक्षित है।'
+      : 'Skipped — your previous 3D model is unchanged.';
+    setLiveBuildAlert(msg, 'info');
+    showToast(msg);
+  }
+  pendingAttach = null;
+}
+
+function applyApprovedPartAttachments() {
+  if (!pendingAttach) return;
+  const grid = $('partAttachGrid');
+  const chosenIds = Array.from(grid?.querySelectorAll('input[type="checkbox"]:checked') || []).map((el) => el.value);
+  const { result, frameObj } = pendingAttach;
+  const isHi = state.lang === 'hi';
+
+  if (!chosenIds.length) {
+    closePartAttachModal(true);
+    return;
+  }
+
+  head3d.partOverrides = head3d.partOverrides || {};
+  const attachedNames = [];
+  for (const id of chosenIds) {
+    const cand = result.candidates.find((c) => c.id === id);
+    if (!cand) continue;
+    const srcFrame = cand.frameObj || frameObj;
+    const entry = { frame: srcFrame, view: cand.view || result.view };
+    if (id === 'hairCrown') {
+      state.scanFrames = [...(state.scanFrames || []).filter((f) => f.angleId !== 'top'), { ...srcFrame, angleId: 'top' }];
+    } else {
+      liveBuild.bestScores[id] = cand.score;
+      liveBuild.bestFrames[id] = srcFrame;
+      head3d.partOverrides[id] = entry;
+      // Avoid overwriting consensus list duplicates
+      if (!state.scanFrames.includes(srcFrame)) state.scanFrames.push(srcFrame);
+    }
+    attachedNames.push(isHi ? cand.labelHi : cand.labelEn);
+  }
+
+  const allFrames = [...new Set([...(state.scanFrames || []), ...getLiveUniqueFrames()])].filter((f) => f && f.image && f.analysis);
+  if (allFrames.length) {
+    const consensus = aggregateScanProfiles(allFrames.filter((f) => f.angleId !== 'top' && f.angleId !== 'back')) || state.analysis;
+    state.analysis = consensus;
+    state.mode3d = true;
+    state.hairOn3D = false;
+    head3d.showAtlas = false;
+    if ($('stage3dCard')) $('stage3dCard').hidden = false;
+    if ($('livePartsPanel')) $('livePartsPanel').hidden = false;
+    head3d.buildAtlas(allFrames, state.analysis, { partOverrides: head3d.partOverrides });
+    const targetYaw = result.view?.isNegSide ? -46 : result.view?.isPosSide ? 46 : 0;
+    head3d.setPose(targetYaw, result.view?.isUp ? 16 : 6);
+    updateStage3dCard();
+    renderLivePartsPanel(true);
+    renderCanvas();
+  }
+
+  const modal = $('partAttachModal');
+  if (modal) modal.hidden = true;
+  pendingAttach = null;
+
+  const summary = attachedNames.slice(0, 5).join(', ');
+  const msg = isHi ? `अटैच हो गया: ${summary}` : `Attached to 3D head: ${summary}`;
+  setLiveBuildAlert(msg, 'success');
+  showToast(msg);
+  syncLiveBuildUI();
+}
+
+async function handlePartPhotoFile(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    const msg = state.lang === 'hi' ? 'फोटो इनवैलिड है — कृपया कोई इमेज चुनें।' : 'Photo is invalid — please select an image file.';
+    setLiveBuildAlert(msg, 'error');
+    showToast(msg);
+    return;
+  }
+  const isHi = state.lang === 'hi';
+  try {
+    setLiveBuildAlert(isHi ? 'फोटो एनालाइज हो रही है...' : 'Analyzing photo offline…', 'info');
+    await Promise.all([initMediaPipe(), loadCanonicalFaceOBJ()]);
+    const dataUrl = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = (ev) => res(ev.target.result);
+      r.onerror = rej;
+      r.readAsDataURL(file);
+    });
+    const img = await loadImage(dataUrl);
+    const sharp = computeFrameSharpness(img);
+    const rawAn = analyzeFaceOffline(img, null);
+    const mp = enrichAnalysisWithMediaPipe(img, rawAn);
+    const result = analyzePhotoFor3DAttach(img, mp, sharp, liveBuild.bestScores);
+
+    if (!result.valid) {
+      const errMsg = isHi ? result.reasonHi : result.reasonEn;
+      setLiveBuildAlert(errMsg, 'error');
+      showToast(errMsg);
+      return;
+    }
+
+    const frameObj = {
+      dataUrl,
+      image: img,
+      analysis: mp,
+      angleId: result.side === 'left' ? 'left45' : result.side === 'right' ? 'right45' : result.side === 'up' ? 'top' : 'front',
+      frameIdx: ++liveBuild.frameCounter - 1,
+      view: result.view,
+    };
+
+    const hasExistingModel = Boolean(head3d.atlasCanvas && (Object.keys(liveBuild.bestScores).length > 0 || state.mode3d));
+    if (!hasExistingModel) {
+      // First-time model: attach immediately with zero friction!
+      state.baseImage = img;
+      state.analysis = mp;
+      state.scanFrames = [frameObj];
+      state.mode3d = true;
+      state.hairOn3D = false;
+      for (const c of result.candidates) {
+        if (!c.isHair) {
+          liveBuild.bestScores[c.id] = c.score;
+          liveBuild.bestFrames[c.id] = frameObj;
+        }
+      }
+      if ($('stage3dCard')) $('stage3dCard').hidden = false;
+      if ($('livePartsPanel')) $('livePartsPanel').hidden = false;
+      head3d.buildAtlas([frameObj], mp);
+      updateStage3dCard();
+      renderLivePartsPanel(true);
+      renderCanvas();
+      setLiveBuildAlert(isHi ? `मैप मिला (${result.viewLabelHi}) — बेस मॉडल बन गया!` : `Map found (${result.viewLabelEn}) — Base 3D model built!`, 'success');
+      syncLiveBuildUI();
+      return;
+    }
+
+    // Existing model: ALWAYS ask Yes/No per part instead of silently overwriting!
+    setLiveBuildAlert(isHi ? `मैप मिला: ${result.viewLabelHi}` : `Map found: ${result.viewLabelEn}`, 'success');
+    openPartAttachModal(result, frameObj);
+  } catch (err) {
+    const msg = isHi ? 'फोटो इनवैलिड है या पढ़ी नहीं जा सकी।' : `Photo is invalid (${err?.message || 'read error'}).`;
+    setLiveBuildAlert(msg, 'error');
+    showToast(msg);
+  }
+}
+
 /* ---------- Continuous Live Hidden-Camera → 3D Dummy-Head Builder ---------- */
 const liveBuild = {
   active: false,
@@ -1977,6 +2185,7 @@ const liveBuild = {
   refineTimer: null,
   refineEndsAt: 0,
   refineImproved: [],
+  refinePending: null, // { bestView, candidates: { [partId]: candidateWithFrame } }
   busy: false,
   bestScores: {},
   bestFrames: {},
@@ -2046,7 +2255,7 @@ function getLiveUniqueFrames() {
 
 function stopLiveBuild(lock = true) {
   const wasMode = liveBuild.mode;
-  const improvedList = [...(liveBuild.refineImproved || [])];
+  const pendingRef = liveBuild.refinePending;
   if (liveBuild.timer) {
     clearTimeout(liveBuild.timer);
     clearInterval(liveBuild.timer);
@@ -2062,6 +2271,7 @@ function stopLiveBuild(lock = true) {
   liveBuild.mode = 'idle';
   liveBuild.refineEndsAt = 0;
   liveBuild.refineImproved = [];
+  liveBuild.refinePending = null;
   liveBuild.busy = false;
   liveBuild.showVideo = false;
   const video = $('liveBuildVideo');
@@ -2073,9 +2283,35 @@ function stopLiveBuild(lock = true) {
   syncLiveBuildUI();
 
   if (lock) {
+    const isHi = state.lang === 'hi';
+    if (wasMode === 'refine') {
+      const candList = pendingRef ? Object.values(pendingRef.candidates || {}).sort((a, b) => b.score - a.score) : [];
+      if (candList.length > 0) {
+        const result = {
+          valid: true,
+          side: pendingRef.side,
+          view: pendingRef.view,
+          viewLabelEn: pendingRef.viewLabelEn,
+          viewLabelHi: pendingRef.viewLabelHi,
+          sharpness: pendingRef.sharpness,
+          candidates: candList,
+        };
+        setLiveBuildAlert(isHi ? 'मैप मिला — कौन से पार्ट अटैच करें?' : 'Map found — choose parts to attach!', 'success');
+        openPartAttachModal(result, pendingRef.frameObj);
+      } else {
+        const msg = isHi
+          ? 'फोटो इनवैलिड या कोई बेहतर चेहरा/पार्ट नहीं मिला — पुराना मॉडल सुरक्षित रखा गया।'
+          : 'No valid or clearer face/part found — kept previous model unchanged.';
+        setLiveBuildAlert(msg, 'info');
+        showToast(msg);
+      }
+      renderCanvas();
+      return;
+    }
+
     const unique = getLiveUniqueFrames();
     const lockedCount = Object.keys(liveBuild.bestScores).length;
-    if (unique.length && (wasMode !== 'refine' || improvedList.length > 0)) {
+    if (unique.length) {
       state.scanFrames = [...unique].sort((a, b) => (a.analysis.yaw || 0) - (b.analysis.yaw || 0));
       const consensus = aggregateScanProfiles(unique) || state.analysis;
       state.analysis = consensus;
@@ -2085,23 +2321,7 @@ function stopLiveBuild(lock = true) {
     updateStage3dCard();
     renderLivePartsPanel(true);
     renderCanvas();
-    const isHi = state.lang === 'hi';
-    if (wasMode === 'refine') {
-      if (improvedList.length > 0) {
-        const summary = [...new Set(improvedList)].slice(0, 4).join(', ');
-        const msg = isHi
-          ? `मॉडल रिफाइन हुआ: ${summary}`
-          : `Model refined: ${summary}`;
-        setLiveBuildAlert(msg, 'success');
-        showToast(msg);
-      } else {
-        const msg = isHi
-          ? 'कोई नया या बेहतर चेहरा/पार्ट नहीं मिला — पुराना मॉडल सुरक्षित रखा गया।'
-          : 'No clearer face/part found — kept previous model unchanged.';
-        setLiveBuildAlert(msg, 'info');
-        showToast(msg);
-      }
-    } else if (lockedCount > 0) {
+    if (lockedCount > 0) {
       showToast(isHi
         ? `बेस मॉडल लॉक हुआ! ${lockedCount}/10 पार्ट्स लाइव चिपके।`
         : `Base Model locked! ${lockedCount}/10 parts pasted live.`);
@@ -2112,13 +2332,15 @@ function stopLiveBuild(lock = true) {
 function resetLiveBuildParts() {
   liveBuild.bestScores = {};
   liveBuild.bestFrames = {};
+  liveBuild.refinePending = null;
   liveBuild.frameCounter = 0;
   liveBuild.snapCount = 0;
   liveBuild.lastAlertMsg = '';
+  head3d.partOverrides = {};
   setLiveBuildAlert('');
   head3d.livePasteLabel = liveBuild.active ? 'LIVE · Scanning (1s)…' : '';
   if (state.baseImage && state.analysis && !liveBuild.active) {
-    head3d.buildAtlas([{ image: state.baseImage, analysis: state.analysis }], state.analysis);
+    head3d.buildAtlas([{ image: state.baseImage, analysis: state.analysis }], state.analysis, { partOverrides: {} });
   }
   renderLivePartsPanel(true);
   renderCanvas();
@@ -2338,14 +2560,63 @@ async function startLiveBuild(mode = 'base', durationMs = 0) {
       }
       const lockedTotal = Object.keys(liveBuild.bestScores).length;
       // Strict guard: ignore unrelated/blank/blurry/tiny frames completely so existing model stays safe!
-      if (!view.valid || (view.faceW || 0) < 0.14 || sharp < 6) {
-        head3d.livePasteLabel = `${remTag()} #${liveBuild.snapCount} · No clear face (${lockedTotal}/10)`;
+      if (!view.valid || (view.faceW || 0) < 0.13 || sharp < 5.5) {
+        head3d.livePasteLabel = `${remTag()} #${liveBuild.snapCount} · Photo invalid / no face (${lockedTotal}/10)`;
+        renderCanvas();
+        return;
+      }
+
+      if (isRefine) {
+        liveBuild.frameCounter++;
+        const dataUrl = off.toDataURL('image/jpeg', 0.88);
+        const img = await loadImage(dataUrl);
+        if (!liveBuild.active) return;
+
+        const analyzed = analyzePhotoFor3DAttach(img, mp, sharp, liveBuild.bestScores);
+        if (!analyzed.valid) {
+          head3d.livePasteLabel = `${remTag()} #${liveBuild.snapCount} · Invalid photo skipped`;
+          renderCanvas();
+          return;
+        }
+        const frameObj = {
+          dataUrl,
+          image: img,
+          analysis: mp,
+          angleId: analyzed.side === 'left' ? 'left45' : analyzed.side === 'right' ? 'right45' : analyzed.side === 'up' ? 'top' : 'front',
+          frameIdx: liveBuild.frameCounter - 1,
+          view: analyzed.view,
+        };
+        if (!liveBuild.refinePending) {
+          liveBuild.refinePending = {
+            side: analyzed.side,
+            view: analyzed.view,
+            viewLabelEn: analyzed.viewLabelEn,
+            viewLabelHi: analyzed.viewLabelHi,
+            sharpness: analyzed.sharpness,
+            frameObj,
+            candidates: {},
+          };
+        }
+        const rp = liveBuild.refinePending;
+        for (const c of analyzed.candidates) {
+          const prev = rp.candidates[c.id];
+          if (!prev || c.score > prev.score) {
+            rp.candidates[c.id] = { ...c, frameObj, view: analyzed.view };
+          }
+        }
+        const isHi = state.lang === 'hi';
+        const cnt = Object.keys(rp.candidates).length;
+        const foundMsg = isHi
+          ? `मैप मिला (${analyzed.viewLabelHi}) · ${cnt} पार्ट्स तैयार (5s बाद चुनें)`
+          : `Map found (${analyzed.viewLabelEn}) · ${cnt} part${cnt === 1 ? '' : 's'} queued (confirm in popup)`;
+        setLiveBuildAlert(foundMsg, 'success');
+        head3d.livePasteLabel = `${remTag()} #${liveBuild.snapCount} · Found ${cnt} part${cnt === 1 ? '' : 's'}`;
         renderCanvas();
         return;
       }
 
       const partScores = scoreLivePartCandidates(view, mp, sharp);
-      const minGain = isRefine ? 2 : 4;
+      const minGain = 4;
       const upgraded = [];
       for (const [partId, sc] of Object.entries(partScores)) {
         const prev = liveBuild.bestScores[partId] || 0;
@@ -2396,14 +2667,8 @@ async function startLiveBuild(mode = 'base', durationMs = 0) {
             ? (isHi ? 'राइट साइड/कान मिला!' : 'Right Face / Ear Found!')
             : (isHi ? 'फ्रंट फेस मिला!' : 'Front Face Found!');
 
-        if (isRefine) {
-          liveBuild.refineImproved.push(topLabel);
-          const note = `${sideLabel} → ${topLabel} (${topUp.sc}%)`;
-          setLiveBuildAlert(note, 'success');
-          showToast(note);
-        } else if (upgraded.some((u) => u.partId === 'leftEar' || u.partId === 'rightEar')) {
-          const note = isHi ? `${sideLabel} (${topLabel} ${topUp.sc}%)` : `${sideLabel} (${topLabel} ${topUp.sc}%)`;
-          setLiveBuildAlert(note, 'success');
+        if (upgraded.some((u) => u.partId === 'leftEar' || u.partId === 'rightEar')) {
+          setLiveBuildAlert(`${sideLabel} (${topLabel} ${topUp.sc}%)`, 'success');
         }
 
         head3d.livePasteLabel = `${remTag()} #${liveBuild.snapCount} · ${partNice[topUp.partId] || topUp.partId} ${topUp.sc}% (${newLocked}/10)`;
@@ -3314,6 +3579,17 @@ function bindEvents() {
   $('btnOneVideoStart')?.addEventListener('click', () => startLiveBuild('base'));
   $('btnLiveBuildStart')?.addEventListener('click', () => startLiveBuild('base'));
   $('btnRefineModel')?.addEventListener('click', () => startRefineModel());
+  $('btnAddPartPhoto')?.addEventListener('click', () => $('partPhotoInput')?.click());
+  $('partPhotoInput')?.addEventListener('change', (e) => {
+    if (e.target.files?.[0]) handlePartPhotoFile(e.target.files[0]);
+    e.target.value = '';
+  });
+  $('btnAttachPartsYes')?.addEventListener('click', () => applyApprovedPartAttachments());
+  $('btnAttachPartsNo')?.addEventListener('click', () => closePartAttachModal(true));
+  $('btnAttachPartsClose')?.addEventListener('click', () => closePartAttachModal(true));
+  $('partAttachModal')?.addEventListener('click', (e) => {
+    if (e.target === $('partAttachModal')) closePartAttachModal(true);
+  });
   $('btnToggleLiveVideo')?.addEventListener('click', () => toggleLiveBuildVideo());
   $('btnLiveBuildFlip')?.addEventListener('click', () => flipLiveBuildCamera());
   $('btnLiveBuildReset')?.addEventListener('click', () => resetLiveBuildParts());

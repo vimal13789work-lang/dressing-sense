@@ -99,6 +99,7 @@ export class OfflineHead3D {
     this.headDims = null;
     this.partReport = null;
     this.partPreviews = null;
+    this.partOverrides = {};
     this.livePasteLabel = '';
 
     this.initWebGL();
@@ -272,6 +273,9 @@ export class OfflineHead3D {
     this.hasHairSuppressedTex = false;
     this.partReport = null;
     this.partPreviews = null;
+    this.partOverrides = {};
+    this.hairMeshKey = '';
+    this.headDims = null;
     this.livePasteLabel = '';
     this._cachedHairProfile = null;
   }
@@ -489,8 +493,9 @@ export class OfflineHead3D {
       this.hairInnerBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.032);
       this.hairBuffers = buildStandardHairShell(this.gl, this.cadMorph, 1.068);
 
-      // Extract & strictly verify ears (falls back cleanly to sculpted skin-tone ear if unverified!)
-      const earTextures = buildVerifiedEarTextures(classified, skinHex);
+      // Extract & strictly verify ears (respects user-approved per-part overrides!)
+      const activeOverrides = opts?.partOverrides || this.partOverrides || null;
+      const earTextures = buildVerifiedEarTextures(classified, skinHex, activeOverrides);
       leftEarVerified = earTextures.negEar.verified;
       rightEarVerified = earTextures.posEar.verified;
       if (this.leftEarTex) uploadTexture(this.gl, this.leftEarTex, earTextures.negEar.canvas, false);
@@ -498,7 +503,7 @@ export class OfflineHead3D {
 
       const canon = getCanonicalFaceOBJ();
       if (validMP.length && canon && this.faceTex) {
-        const baked = bakePartByPartCanonicalFace(classified, canon.uvs, skinHex);
+        const baked = bakePartByPartCanonicalFace(classified, canon.uvs, skinHex, activeOverrides);
         if (baked?.canvas) {
           uploadTexture(this.gl, this.faceTex, baked.canvas, false);
           this.faceBuffers = buildMorphedCanonicalFace(
